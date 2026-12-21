@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { bunExe, repoPath, run, tempHome } from "../harness.ts";
 
 const TOOL = "payload/MYOS/TOOLS/Inference.ts";
-const { extractEnvelope, normalizeLevel, resolveClaudeBin, verifyExecutedModel, advisorPrompt, ADVISOR_TIMEOUT_MS } = await import(repoPath(TOOL));
+const { extractEnvelope, normalizeLevel, resolveClaudeBin, verifyExecutedModel, advisorPrompt, ADVISOR_TIMEOUT_MS, configDirFor } = await import(repoPath(TOOL));
 
 describe("normalizeLevel", () => {
   test("accepts the four canonical levels", () => {
@@ -170,6 +170,35 @@ describe("advisor mode", () => {
     expect(args).toContain("--model\nopus\n");
     expect(args).toContain("advisor model invoked at a commitment boundary");
     expect(args).toContain("API_KEY=unset");
+  });
+});
+
+describe("configDirFor", () => {
+  // Outside a myos session (a Terminal, cron) nothing sets CLAUDE_CONFIG_DIR, and the spawned claude fell back
+  // to the default login, which had expired: every call from a plain shell failed with is_error=true.
+  test("the caller's config dir wins", () => {
+    expect(configDirFor({ CLAUDE_CONFIG_DIR: "/somewhere/else" }, "/x/MYOS/TOOLS")).toBe("/somewhere/else");
+  });
+
+  test("with none set, the install this file sits in is used when it holds a login record", () => {
+    using home = tempHome("inference-configdir");
+    home.mkdir("root/MYOS/TOOLS");
+    home.write("root/.claude.json", "{}");
+    expect(configDirFor({}, home.join("root/MYOS/TOOLS"))).toBe(home.join("root"));
+    expect(configDirFor({ CLAUDE_CONFIG_DIR: "" }, home.join("root/MYOS/TOOLS"))).toBe(home.join("root"));
+  });
+
+  test("a copy with no login record beside it leaves the env alone (the repo payload)", () => {
+    using home = tempHome("inference-configdir-none");
+    home.mkdir("root/MYOS/TOOLS");
+    expect(configDirFor({}, home.join("root/MYOS/TOOLS"))).toBeUndefined();
+    expect(configDirFor({})).toBeUndefined();
+  });
+
+  test("the spawned env is given the result, and an error carries what the CLI said", () => {
+    const source = readFileSync(repoPath(TOOL), "utf8");
+    expect(source).toContain("env.CLAUDE_CONFIG_DIR = configDir");
+    expect(source).toMatch(/api_error_status=\$\{String\(envelope\.api_error_status\)\}\$\{resultText \?/);
   });
 });
 

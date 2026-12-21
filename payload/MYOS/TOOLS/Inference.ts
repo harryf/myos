@@ -47,7 +47,7 @@
 
 import { spawn } from "child_process";
 import { appendFileSync, existsSync, mkdirSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
 import { homedir } from "os";
 
 /**
@@ -214,6 +214,17 @@ function logModelVerification(entry: Record<string, unknown>): void {
   } catch { /* observability must never break inference */ }
 }
 
+/** The config dir a spawned `claude` should log in from: the caller's when it names one, else the install
+ * this file sits in (<root>/MYOS/TOOLS/Inference.ts) when that root is a Claude Code config dir (.claude.json
+ * is its login record). A myos session sets CLAUDE_CONFIG_DIR; a plain Terminal or cron does not, and the child
+ * then fell back to the default ~/.claude login, which had expired (HarryTube from Terminal, 2026-12-21).
+ * Undefined means leave the env alone: a copy run from the repo payload has no login of its own. */
+export function configDirFor(env: Record<string, string | undefined>, here: string = import.meta.dir): string | undefined {
+  if (env.CLAUDE_CONFIG_DIR) return env.CLAUDE_CONFIG_DIR;
+  const root = resolve(here, "..", "..");
+  return existsSync(join(root, ".claude.json")) ? root : undefined;
+}
+
 /**
  * Run inference with configurable level
  */
@@ -242,6 +253,9 @@ async function inferenceAttempt(options: InferenceOptions, modelOverride?: strin
     // still be targeted after the child loses its credentials above, so every
     // nested call fails auth (401) and retries until timeout. Force real Anthropic API.
     delete env.ANTHROPIC_BASE_URL;
+    // Outside a myos session nothing names the config dir: use this install's own login.
+    const configDir = configDirFor(env);
+    if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
 
     const hasImages = options.imagePaths && options.imagePaths.length > 0;
     const args = [
@@ -370,7 +384,8 @@ async function inferenceAttempt(options: InferenceOptions, modelOverride?: strin
         resolve({
           success: false,
           output: resultText ?? '',
-          error: `api error: claude JSON envelope is_error=true api_error_status=${String(envelope.api_error_status)}`,
+          // The CLI says why in `result` ("Failed to authenticate: ..."): carry it, or the caller sees only a status of null.
+          error: `api error: claude JSON envelope is_error=true api_error_status=${String(envelope.api_error_status)}${resultText ? ": " + resultText.trim().slice(0, 300) : ""}`,
           latencyMs,
           level,
         });
