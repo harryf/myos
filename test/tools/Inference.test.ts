@@ -376,8 +376,9 @@ describe("the claude child (fake claude on PATH)", () => {
   test("a child that closes stdin early does not crash the caller (EPIPE)", async () => {
     using home = tempHome("inference-epipe");
     const { bin } = stub(home, [RESULT], false);
-    // well past the 64 KB pipe buffer, so the write is still pending when the child goes away
-    const result = await call(home, bin, ["sys", "x".repeat(600_000)]);
+    // past the 64 KB pipe buffer, so the write is still pending when the child goes away, and
+    // under Linux's 128 KB limit for one argument (600 KB failed on the CI runner with E2BIG)
+    const result = await call(home, bin, ["sys", "x".repeat(100_000)]);
     expect(result.stderr).not.toContain("EPIPE");
     expect(result.exitCode).toBe(0);
     expect(result.stdout.trim()).toBe("seen");

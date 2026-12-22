@@ -107,10 +107,13 @@ describe("against a repo that names programs", () => {
   test("filter drivers are read from the repo and each switched off", async () => {
     using dir = tempDir("githarden-filter");
     const { repo, evil } = await hostile(dir);
-    expect(gitFilterDriversOff(repo)).toEqual([]);
-    await git(repo, "config", "filter.lfs.clean", evil);
-    await git(repo, "config", "filter.lfs.process", evil);
-    expect(gitFilterDriversOff(repo)).toEqual(["filter.lfs.clean=", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"]);
+    // a machine may carry drivers of its own in the global config (the CI runner has git-lfs),
+    // so the test names a driver no machine has and looks only at that one
+    const own = () => gitFilterDriversOff(repo).filter((flag) => flag.startsWith("filter.myostest."));
+    expect(own()).toEqual([]);
+    await git(repo, "config", "filter.myostest.clean", evil);
+    await git(repo, "config", "filter.myostest.process", evil);
+    expect(own()).toEqual(["filter.myostest.clean=", "filter.myostest.smudge=", "filter.myostest.process=", "filter.myostest.required=false"]);
   });
 
   test("a driver name that -c cannot carry, or an unreadable repo, throws", async () => {

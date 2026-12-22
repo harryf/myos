@@ -39,7 +39,8 @@ describe("arguments", () => {
     expect((await run([bunExe(), repoPath(TOOL)])).exitCode).toBe(2);
     const r = await run([bunExe(), repoPath(TOOL), "/nonexistent/film.mp4"]);
     expect(r.exitCode).toBe(1);
-    expect(r.stderr).toContain("no such file: /nonexistent/film.mp4");
+    // without ffmpeg the tool stops one step earlier and says so (the CI runner has none)
+    expect(r.stderr).toContain(noFfmpeg ? "ffmpeg and ffprobe must be on PATH" : "no such file: /nonexistent/film.mp4");
   });
 });
 
