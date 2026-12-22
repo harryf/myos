@@ -109,3 +109,68 @@ describe("Anti", () => {
     expect(registry.sessions.done.updatedAt).toBe("2026-07-01T00:00:00.000Z");
   });
 });
+
+// ---------------------------------------------------------------------------
+// ISC-172: a session ending does not close claims
+// ---------------------------------------------------------------------------
+
+describe("an ISA with open claims is not marked complete", () => {
+  const openIsa = (slug: string) =>
+    ["---", `slug: ${slug}`, "phase: build", "status: ACTIVE", "updated: 2026-07-30T09:00:00Z", "completed_at: null", "---", "", "## Claims", "", "- [x] C1: done", "- [ ] C2: still open", ""].join("\n");
+
+  test("task ISA: the file is left byte for byte and its row keeps its phase", async () => {
+    using home = activeHome("cleanup-open");
+    const isaRel = `.myos/MYOS/MEMORY/WORK/${SLUG}/ISA.md`;
+    home.write(isaRel, openIsa(SLUG));
+    const result = await runHook(HOOK, { home, stdin: events.sessionEnd() });
+
+    expect(result.exitCode).toBe(0);
+    expect(await Bun.file(home.join(isaRel)).text()).toBe(openIsa(SLUG));
+    const registry = JSON.parse(await Bun.file(home.join(WORK_JSON)).text());
+    expect(registry.sessions[SLUG].phase).toBe("build");
+    expect(result.stderr).toContain("1 claim");
+    // The session itself still ends: its name entry goes.
+    expect(JSON.parse(await Bun.file(home.join(NAMES)).text())[SESSION_ID]).toBeUndefined();
+  });
+
+  test("project ISA (named by the row's `isa` path): the row keeps its phase", async () => {
+    const slug = "project-report-tool";
+    using home = myosHome("cleanup-open-project");
+    const isa = home.write("Code/report-tool/ISA.md", openIsa(slug).replace("phase: build", "phase: climbing"));
+    home.write(WORK_JSON, JSON.stringify({ sessions: { [slug]: { slug, sessionUUID: SESSION_ID, phase: "climbing", isa, updatedAt: new Date().toISOString() } } }));
+    await runHook(HOOK, { home, stdin: events.sessionEnd() });
+    expect(JSON.parse(await Bun.file(home.join(WORK_JSON)).text()).sessions[slug].phase).toBe("climbing");
+    expect(await Bun.file(isa).text()).toContain("phase: climbing");
+  });
+
+  test("no file to read: open claims in the work.json row keep it open", async () => {
+    const slug = "20260801-100000_file-gone";
+    using home = myosHome("cleanup-open-row");
+    home.write(WORK_JSON, JSON.stringify({
+      sessions: {
+        [slug]: { slug, sessionUUID: SESSION_ID, phase: "build", updatedAt: new Date().toISOString(), criteria: [{ id: "C1", status: "completed" }, { id: "C2", status: "pending" }] },
+      },
+    }));
+    await runHook(HOOK, { home, stdin: events.sessionEnd() });
+    expect(JSON.parse(await Bun.file(home.join(WORK_JSON)).text()).sessions[slug].phase).toBe("build");
+  });
+
+  test("one session, two rows: only the row with open claims stays open", async () => {
+    using home = activeHome("cleanup-open-mixed");
+    home.write(`.myos/MYOS/MEMORY/WORK/${SLUG}/ISA.md`, openIsa(SLUG));
+    const registry = JSON.parse(await Bun.file(home.join(WORK_JSON)).text());
+    registry.sessions["native-placeholder"] = { slug: "native-placeholder", sessionUUID: SESSION_ID, phase: "native", mode: "native", updatedAt: new Date().toISOString() };
+    home.write(WORK_JSON, JSON.stringify(registry));
+    await runHook(HOOK, { home, stdin: events.sessionEnd() });
+    const after = JSON.parse(await Bun.file(home.join(WORK_JSON)).text());
+    expect(after.sessions[SLUG].phase).toBe("build");
+    expect(after.sessions["native-placeholder"].phase).toBe("complete");
+  });
+
+  test("Anti: every claim closed still closes the ISA and the row", async () => {
+    using home = activeHome("cleanup-all-closed");
+    await runHook(HOOK, { home, stdin: events.sessionEnd() });
+    expect(await Bun.file(home.join(`.myos/MYOS/MEMORY/WORK/${SLUG}/ISA.md`)).text()).toContain("phase: complete");
+    expect(JSON.parse(await Bun.file(home.join(WORK_JSON)).text()).sessions[SLUG].phase).toBe("complete");
+  });
+});

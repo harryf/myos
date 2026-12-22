@@ -41,6 +41,7 @@ The gate for anything longer than a short answer: `bun "$MYOS_DIR/../skills/Writ
 | Hooks and kill switches | `hooks/README.md` |
 | Skills | `skills/<Skill>/SKILL.md` |
 | Token reports | `skills/MyTokens/SKILL.md` |
+| Small tools, each with `--help`: `Deadline` (time limit on a command), `RmPreview` (what a recursive delete removes), `CommitOwn` (commit named paths only), `GitHarden` (git in a repo not ours), `Sessions restore` (sessions cut off mid turn) | `MYOS/TOOLS/` |
 | Open projects index (imported above) | `MYOS/USER/PROJECTS.md` |
 | One project's history | `MYOS/USER/PROJECTS/<slug>.md` |
 | Knowledge notes | `MYOS/MEMORY/KNOWLEDGE/` |

@@ -4,7 +4,8 @@
  * CheckpointPerISC.hook.ts: auto git commit on every ISC `[ ]`->`[x]` transition
  *
  * TRIGGER: PostToolUse (Write, Edit) on ISA.md (or legacy PRD.md) under
- * MEMORY/WORK/<slug>/.
+ * MEMORY/WORK/<slug>/. ISABashSync calls checkpoint() for the same file when
+ * a Bash command wrote it.
  *
  * For each newly-checked ISC, iterates through the allowlist of opted-in repos
  * (~/.myos/checkpoint-repos.txt per spec) and creates one git commit per
@@ -132,20 +133,13 @@ function commitInRepo(repo: string, iscId: string, slug: string, description: st
   }
 }
 
-let input: any;
-try {
-  input = JSON.parse(readFileSync(0, 'utf-8'));
-} catch {
-  process.exit(0);
+/** True when no repo has opted in: the whole hook is then a no-op. */
+export function checkpointsOff(): boolean {
+  return !existsSync(ALLOWLIST_PATH);
 }
 
-function emitContinueAndExit(): never {
-  console.log(JSON.stringify({ continue: true }));
-  process.exit(0);
-}
-
-async function main() {
-  const filePath: string = input?.tool_input?.file_path || '';
+/** One commit per opted-in dirty repo for each claim this ISA newly closed. */
+export async function checkpoint(filePath: string): Promise<void> {
   if (!filePath.includes('MEMORY/WORK/')) return;
   const isISA = filePath.endsWith('/' + ARTIFACT_FILENAME) || filePath.endsWith(ARTIFACT_FILENAME);
   const isLegacyPRD = filePath.endsWith('/' + LEGACY_ARTIFACT_FILENAME) || filePath.endsWith(LEGACY_ARTIFACT_FILENAME);
@@ -193,8 +187,17 @@ async function main() {
   saveState(stateFile, state);
 }
 
-main().catch(err => {
-  console.error('[CheckpointPerISC] uncaught error:', err);
-}).finally(() => {
-  emitContinueAndExit();
-});
+if (import.meta.main) {
+  let input: any;
+  try {
+    input = JSON.parse(readFileSync(0, 'utf-8'));
+  } catch {
+    process.exit(0);
+  }
+  checkpoint(input?.tool_input?.file_path || '').catch(err => {
+    console.error('[CheckpointPerISC] uncaught error:', err);
+  }).finally(() => {
+    console.log(JSON.stringify({ continue: true }));
+    process.exit(0);
+  });
+}

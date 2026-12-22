@@ -27,7 +27,10 @@ for (const __k of ["MYOS_DIR", "MYOS_CONFIG_DIR", "PROJECTS_DIR"]) {
  *
  * SIDE EFFECTS:
  * - Updates: MEMORY/WORK/<slug>/ISA.md (or legacy PRD.md) or META.yaml (status: COMPLETED)
- * - Marks ALL work.json rows owned by this session UUID as phase=complete
+ * - Marks the work.json rows owned by this session UUID as phase=complete
+ * - An ISA that still has open claims (`- [ ]`) is left exactly as it is, file
+ *   and row: a session ending does not close claims. (Rule from LifeOS
+ *   10.0.311.1, install/hooks/SessionCleanup.hook.ts, MIT.)
  * - Cleans: session-names.json entry (prevents ghost entries)
  *
  * INTER-HOOK RELATIONSHIPS:
@@ -40,9 +43,9 @@ for (const __k of ["MYOS_DIR", "MYOS_CONFIG_DIR", "PROJECTS_DIR"]) {
  */
 
 import { writeFileSync, existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { isAbsolute, join } from 'path';
 import { getISOTimestamp } from './lib/time';
-import { readRegistry, writeRegistry, findArtifactPath, findActiveSessionByUUID } from './lib/isa-utils';
+import { readRegistry, writeRegistry, findArtifactPath, findActiveSessionByUUID, countCriteria } from './lib/isa-utils';
 import { getMyosDir } from './lib/paths';
 
 // Normalize env path vars that Claude Code injects without shell expansion
@@ -56,6 +59,27 @@ const BASE_DIR = getMyosDir();
 const MEMORY_DIR = join(BASE_DIR, 'MEMORY');
 const STATE_DIR = join(MEMORY_DIR, 'STATE');
 const WORK_DIR = join(MEMORY_DIR, 'WORK');
+
+/**
+ * Open claims of the ISA a work.json row stands for. The file decides when it
+ * can be read (the row's own `isa` path, else MEMORY/WORK/<slug>/); with no
+ * file, the claims mirrored into the row decide. 0 when neither knows of one.
+ */
+function openClaims(slug: string, session: Record<string, any>): number {
+  try {
+    const rel = typeof session?.isa === 'string' ? session.isa : '';
+    const named = rel ? (isAbsolute(rel) ? rel : join(BASE_DIR, rel)) : null;
+    const path = named && existsSync(named) ? named : findArtifactPath(slug);
+    if (path && existsSync(path)) {
+      const { checked, total } = countCriteria(readFileSync(path, 'utf-8'));
+      return total - checked;
+    }
+  } catch {
+    // fall through to the row
+  }
+  const criteria = Array.isArray(session?.criteria) ? session.criteria : [];
+  return criteria.filter((c: any) => c && c.status !== 'completed').length;
+}
 
 /**
  * Mark active work as completed.
@@ -77,11 +101,15 @@ function clearSessionWork(sessionId?: string): void {
       const isaPath = findArtifactPath(slug);
       const metaPath = join(workPath, 'META.yaml');
       let marked = false;
+      const open = openClaims(slug, active.session);
+      if (open > 0) {
+        console.error(`[SessionCleanup] ${slug}: left as it is, ${open} claim${open === 1 ? '' : 's'} still open`);
+      }
 
       // Primary: update the ISA frontmatter: set phase: complete (modern format)
       // and status: COMPLETED (legacy compat for any old artifacts still around).
       // findArtifactPath prefers ISA.md and falls back to legacy PRD.md.
-      if (isaPath && existsSync(isaPath)) {
+      if (open === 0 && isaPath && existsSync(isaPath)) {
         let isaContent = readFileSync(isaPath, 'utf-8');
         isaContent = isaContent.replace(/^phase:.*$/m, 'phase: complete');
         isaContent = isaContent.replace(/^updated:.*$/m, `updated: ${getISOTimestamp()}`);
@@ -92,7 +120,7 @@ function clearSessionWork(sessionId?: string): void {
       }
 
       // Legacy fallback: update META.yaml if it exists
-      if (existsSync(metaPath)) {
+      if (open === 0 && existsSync(metaPath)) {
         let metaContent = readFileSync(metaPath, 'utf-8');
         metaContent = metaContent.replace(/^status: "ACTIVE"$/m, 'status: "COMPLETED"');
         metaContent = metaContent.replace(/^completed_at: null$/m, `completed_at: "${getISOTimestamp()}"`);
@@ -120,9 +148,11 @@ function clearSessionWork(sessionId?: string): void {
         // sorts in readers (statusline MODE picker) against Z-format rows.
         const ts = new Date().toISOString();
         let touched = 0;
-        for (const [, session] of Object.entries(registry.sessions) as [string, any][]) {
+        for (const [slug, session] of Object.entries(registry.sessions) as [string, any][]) {
           if (session.sessionUUID !== sessionId) continue;
           if (session.phase === 'complete') continue;
+          // Open claims keep the row's phase; the ISA and the registry stay in step.
+          if (openClaims(slug, session) > 0) continue;
           session.phase = 'complete';
           session.updatedAt = ts;
           touched++;
@@ -178,7 +208,7 @@ async function main() {
     // Mark work as complete and clear state
     clearSessionWork(sessionId);
 
-    console.error('[SessionCleanup] Session ended, work marked complete');
+    console.error('[SessionCleanup] Session ended');
     process.exit(0);
   } catch (error) {
     // Silent failure - don't disrupt workflow

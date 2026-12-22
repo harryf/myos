@@ -2,6 +2,39 @@
 
 Newest first. Each release is a `## X.Y.Z` heading followed by what changed; the release workflow reads the entry for the tag it publishes.
 
+## Unreleased
+
+Picks from LifeOS 10.0.311.1. No voice, dashboard, server, other vendor or coaching code came in.
+
+Security:
+
+- The permission auto approver is gone. `Safety.hook.ts` answered "allow" on permission requests the ask list covers; its outside content tagging lives on as `ExternalContent.hook.ts`. An upgrade drops the old registration.
+- `ContextReduction.hook.sh` no longer rewrites a command on the ask list (`git push`, `npm`, `npx`, `docker` and more). The rewrite answered "allow" for a command no ask rule matched.
+- `Inference.ts`: every headless child runs with file mentions off, no MCP servers and no tools; images go inline.
+- `EventLogger` masks secret shaped values before it truncates, hashes env values in the settings snapshot and writes its files 0600. Shapes live in `hooks/lib/secret-shapes.ts`, shared with the push gate.
+- Settings: `sed`, `awk`, `find`, `fd`, `tee`, `cp`, `mv`, `ln`, `chmod`, `env:*` and `command:*` left the allow list, and an upgrade removes exactly those from an existing `settings.json`. A shell read of a `.env` file asks; any command naming the myos `.env` is denied. The auto mode lists carry `"$defaults"`. A merge that would drop a shipped deny rule is refused.
+- `PublicPushGate` asks GitHub on every push, scans the ref being pushed, and never caches a private answer.
+- `SessionCleanup` leaves an ISA with open claims open. `AgentInvocation` logs a prompt's length and hash, not its text.
+
+Fixes to myos itself:
+
+- ISA writes made through Bash reach `work.json` again (`ISABashSync.hook.ts`).
+- Subagent tool calls no longer count in the parent's LoopDetector, ISASync or ISAStaleWriteGuard.
+- `SubagentRules.hook.ts` hands every subagent a short card of house rules.
+- The statusline shows the five hour and seven day rate limits.
+
+Doctrine:
+
+- Algorithm 1.1.0: a fresh diagnosis after two failed fixes, ETA and a usable slice for work past ten minutes, a delta look after a reviewed change, a blocked claim never pauses the rest, readers of a changed file get their tests run.
+- Verification rules 8 to 11: contract probe before build, gate fidelity, a step is not the outcome, media checked from the export.
+- System prompt: the first sentence says done, needs you, still running or failed; questions only for what must come from Harry.
+- Prompting: a stated preference is never cut by a trim or an audit.
+
+Tools lifted (MIT, provenance in each file):
+
+- `MYOS/TOOLS`: `Deadline.ts`, `RmPreview.ts`, `CommitOwn.ts`, `GitHarden.ts`, and `Sessions.ts restore` (lists sessions cut off mid turn with the line that resumes each).
+- Interceptor `Viewport.ts` (exact widths), Remotion `FilmStats.ts`, Trim `Coverage.ts`.
+
 ## 0.1.0
 
 First release. myos is the lean successor to Harry's two PAI forks (the personal install at `~/.claude-personal` and the work port pmai), built from the pmai repo skeleton and the LifeOS Algorithm.

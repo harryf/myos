@@ -83,3 +83,27 @@ describe("what passes", () => {
     expect(r.exitCode).toBe(0);
   });
 });
+
+// ISC-176: a subagent's tool calls neither record a view nor get checked.
+describe("subagent calls (stdin carries agent_id)", () => {
+  const SUB = { agent_id: "agent-abc123", agent_type: "Engineer" };
+
+  test("a subagent's Read records no view for the session", async () => {
+    using home = myosHome("stale-subagent-read");
+    const isa = home.write("Code/tool/ISA.md", CURRENT);
+    await runHook(HOOK, { home, stdin: events.postToolUse("Read", { file_path: isa }, undefined, SUB) });
+    expect(await Bun.file(home.join(".myos/MYOS/MEMORY/STATE/isa-session-view")).exists()).toBe(false);
+  });
+
+  test("a subagent's Write over a moved ISA is not judged, even in block mode", async () => {
+    using home = myosHome("stale-subagent-write");
+    const isa = await movedIsa(home, CURRENT);
+    const r = await runHook(HOOK, {
+      home,
+      stdin: events.preToolUse("Write", { file_path: isa, content: "whole file" }, SUB),
+      env: { MYOS_GATES: "block" },
+    });
+    expect(r.exitCode).toBe(0);
+    expect(await Bun.file(home.join(LOG)).exists()).toBe(false);
+  });
+});

@@ -38,6 +38,7 @@ type CliOptions = {
   systemPath: string;
   userPath: string;
   mode: CliMode;
+  allowDenyRemoval: boolean;
 };
 
 type Difference = {
@@ -256,6 +257,59 @@ export function prunePermissionRules(settings: any): DroppedRule[] {
   }
 
   return dropped;
+}
+
+/**
+ * Blanket allow rules the template once shipped and has retired: each looks read only by its first
+ * word and can write, move or delete files or run another program (`sed -i`, `awk` system(),
+ * `find -delete` and `-exec`, `fd -x`, `tee`, `cp`, `mv`, `ln`, `chmod`, `env CMD`, `command CMD`).
+ * An upgrade is additive everywhere else; these exact strings are the one thing it takes out of
+ * `permissions.allow`, so the commands go back to being judged per call. Append only: a string
+ * comes off this list only if the template ships it again. The idea of a named retirement list is
+ * from LifeOS 10 src/LifeOS/Tools/lib/exec-allow.ts (MIT).
+ */
+export const RETIRED_ALLOW_RULES: readonly string[] = [
+  "Bash(sed:*)", "Bash(awk:*)", "Bash(find:*)", "Bash(fd:*)", "Bash(tee:*)", "Bash(cp:*)",
+  "Bash(mv:*)", "Bash(ln:*)", "Bash(chmod:*)", "Bash(env:*)", "Bash(command:*)",
+];
+
+/**
+ * Mutates `permissions.allow` in place, removing exactly the retired strings. A narrower rule the
+ * user wrote (`Bash(sed -n:*)`) is a different string and stays; so does a retired string the user
+ * keeps in `ask` or `deny`. Returns the rules removed, in file order.
+ */
+export function retireAllowRules(settings: any): string[] {
+  const allow = settings?.permissions?.allow;
+  if (!Array.isArray(allow)) return [];
+  const retired = allow.filter((rule: any) => typeof rule === "string" && RETIRED_ALLOW_RULES.includes(rule));
+  if (retired.length > 0) {
+    settings.permissions.allow = allow.filter((rule: any) => !retired.includes(rule));
+  }
+  return retired;
+}
+
+/**
+ * The shipped `deny` rules that `result` no longer denies. Compared by membership, because a
+ * replacement of the same length can still lose a rule. The guard follows LifeOS 10
+ * LIFEOS/TOOLS/MergeSettings.ts guardPermissionOverlays (MIT).
+ */
+export function shippedDenyMissing(shipped: any, result: any): string[] {
+  const shippedDeny = shipped?.permissions?.deny;
+  if (!Array.isArray(shippedDeny)) return [];
+  const resultDeny = result?.permissions?.deny;
+  const kept = new Set(Array.isArray(resultDeny) ? resultDeny : []);
+  return [...new Set<string>(shippedDeny)].filter((rule) => !kept.has(rule));
+}
+
+export const ALLOW_DENY_REMOVAL_FLAG = "--allow-deny-removal";
+
+/** Throws unless the flag was given; with it, returns the warning for the caller to print. */
+function denyRemovalWarningOrThrow(missing: string[], what: string, allowDenyRemoval: boolean): string {
+  const message = `permissions.deny: this ${what} would drop ${missing.length} shipped deny rule(s): ${missing.join(", ")}`;
+  if (!allowDenyRemoval) {
+    throw new Error(`${message}\nNothing was written. Pass ${ALLOW_DENY_REMOVAL_FLAG} to accept that.`);
+  }
+  return message;
 }
 
 export type PrunedHookRegistration = {
@@ -542,6 +596,8 @@ export type SettingsChange = {
   detail: string;
 };
 
+const AUTO_MODE_DEFAULTS = "$defaults";
+
 function sameMatcher(left: any, right: any): boolean {
   return (left ?? null) === (right ?? null);
 }
@@ -623,6 +679,23 @@ export function foldTemplateAdditions(
         placed.add(rule);
         changes.push({ kind: "permission", detail: `permissions.${arrayName}: ${rule}` });
       }
+    }
+  }
+
+  // autoMode lists REPLACE the classifier's built in entries unless they carry the literal
+  // "$defaults" (the CLI's own settings schema: "Include the literal string "$defaults" to inherit
+  // the built-in rules at that position"). Where the template has the marker and your list lacks
+  // it, it goes in first; your own lines stay as they are.
+  const templateAuto = template.autoMode;
+  const existingAuto = existing.autoMode;
+  if (isObjectRecord(templateAuto) && isObjectRecord(existingAuto)) {
+    for (const listName of Object.keys(templateAuto)) {
+      const shipped = templateAuto[listName];
+      const mine = existingAuto[listName];
+      if (!Array.isArray(shipped) || !shipped.includes(AUTO_MODE_DEFAULTS) || !Array.isArray(mine)) continue;
+      if (mine.includes(AUTO_MODE_DEFAULTS)) continue;
+      mine.unshift(AUTO_MODE_DEFAULTS);
+      changes.push({ kind: "key", detail: `autoMode.${listName}: "${AUTO_MODE_DEFAULTS}" (keeps the built in entries)` });
     }
   }
 
@@ -712,12 +785,13 @@ function upgradeUsage(): string {
   return [
     "Usage:",
     "  bun MergeSettings.ts --upgrade --template RENDERED --existing SETTINGS",
-    "                       [--apply] [--backup-dir DIR]",
+    "                       [--apply] [--backup-dir DIR] [--allow-deny-removal]",
     "",
     "  --template   settings.template.json with __MYOS_HOME__ already substituted",
     "  --existing   the settings.json to fold changes into",
     "  --apply      write the result (default: report what would change)",
     "  --backup-dir copy the current settings.json here before writing",
+    "  --allow-deny-removal  go on although a shipped deny rule would be dropped",
   ].join("\n");
 }
 
@@ -731,6 +805,7 @@ async function runUpgradeCli(argv: string[]): Promise<number> {
   let existingPath: string | undefined;
   let backupDir: string | undefined;
   let apply = false;
+  let allowDenyRemoval = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -748,6 +823,7 @@ async function runUpgradeCli(argv: string[]): Promise<number> {
     else if (flag === "--existing") existingPath = needsValue();
     else if (flag === "--backup-dir") backupDir = needsValue();
     else if (flag === "--apply") apply = true;
+    else if (flag === ALLOW_DENY_REMOVAL_FLAG) allowDenyRemoval = true;
     else throw new Error(`Unknown flag: ${flag}\n${upgradeUsage()}`);
   }
 
@@ -763,7 +839,13 @@ async function runUpgradeCli(argv: string[]): Promise<number> {
   const existing = await parseJsonFileOrThrow(existingPath);
   const myosHome = path.dirname(path.resolve(existingPath));
 
-  const changes = foldTemplateAdditions(existing, template, myosHome);
+  // The one subtraction an upgrade makes on purpose, and it comes first so the fold below sees
+  // the file as it will be. Nothing on the list is in the template, so nothing is added back.
+  const changes: SettingsChange[] = retireAllowRules(existing).map((rule) => ({
+    kind: "prune",
+    detail: `permissions.allow: retired ${rule} (no longer pre approved: it can write files or run programs)`,
+  }));
+  changes.push(...foldTemplateAdditions(existing, template, myosHome));
 
   for (const pruned of pruneStaleHookRegistrations(existing, myosHome, templateHookIdentities(template, myosHome))) {
     changes.push({
@@ -776,6 +858,22 @@ async function runUpgradeCli(argv: string[]): Promise<number> {
       kind: "prune",
       detail: `permissions.${dropped.array}: dropped ${dropped.rule} (${dropped.reason})`,
     });
+  }
+
+  // A shipped deny rule the result does not deny. One you moved to allow or ask is your choice and
+  // only gets a line; anything else means this run itself would lose it, and that is refused.
+  const elsewhere = (rule: string): string | undefined =>
+    (["allow", "ask"] as const).find((name) => Array.isArray(existing.permissions?.[name]) && existing.permissions[name].includes(rule));
+  const missingDeny = shippedDenyMissing(template, existing);
+  const droppedDeny = missingDeny.filter((rule) => elsewhere(rule) === undefined);
+  if (droppedDeny.length > 0) {
+    process.stderr.write(`${denyRemovalWarningOrThrow(droppedDeny, "upgrade", allowDenyRemoval)}\n`);
+  }
+  for (const rule of missingDeny) {
+    const where = elsewhere(rule);
+    if (where !== undefined) {
+      process.stdout.write(`           note: shipped deny rule ${rule} sits in your ${where} list, so it is not denied\n`);
+    }
   }
 
   if (changes.length === 0) {
@@ -808,8 +906,8 @@ async function runUpgradeCli(argv: string[]): Promise<number> {
 function usage(): string {
   return [
     "Usage:",
-    "  bun MergeSettings.ts --system SYSTEM --user USER --output OUTPUT",
-    "  bun MergeSettings.ts --system SYSTEM --user USER --check EXISTING",
+    "  bun MergeSettings.ts --system SYSTEM --user USER --output OUTPUT [--allow-deny-removal]",
+    "  bun MergeSettings.ts --system SYSTEM --user USER --check EXISTING [--allow-deny-removal]",
     "  bun MergeSettings.ts --upgrade --template RENDERED --existing SETTINGS [--apply]",
   ].join("\n");
 }
@@ -819,12 +917,15 @@ function parseArgs(argv: string[]): CliOptions {
   let userPath: string | undefined;
   let outputPath: string | undefined;
   let checkPath: string | undefined;
+  let allowDenyRemoval = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = argv[index + 1];
 
-    if (flag === "--system") {
+    if (flag === ALLOW_DENY_REMOVAL_FLAG) {
+      allowDenyRemoval = true;
+    } else if (flag === "--system") {
       if (value === undefined || value.startsWith("--")) {
         throw new Error(`Missing value for --system\n${usage()}`);
       }
@@ -872,6 +973,7 @@ function parseArgs(argv: string[]): CliOptions {
   return {
     systemPath,
     userPath,
+    allowDenyRemoval,
     mode:
       outputPath !== undefined
         ? { kind: "output", path: outputPath }
@@ -937,6 +1039,13 @@ async function runCli(argv: string[]): Promise<number> {
       process.stderr.write(
         `   Fix these at the SOURCE (settings.system.json / settings.user.json) so the warning clears.\n`,
       );
+    }
+
+    // An overlay array replaces the shipped one, so a user `deny` list silently takes every shipped
+    // deny rule it does not repeat. Refused before anything is written, unless the flag says so.
+    const missingDeny = shippedDenyMissing(system, merged);
+    if (missingDeny.length > 0) {
+      process.stderr.write(`⚠️  ${denyRemovalWarningOrThrow(missingDeny, "overlay", options.allowDenyRemoval)}\n`);
     }
 
     // settings.json is always written to $MYOS_HOME/settings.json (see install.sh),

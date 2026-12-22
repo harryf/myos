@@ -37,6 +37,8 @@ const BANNED: [string, string][] = [
   ["TELOS", "life coaching surface"],
   ["kitty @", "kitty terminal remote control"],
   ["telegram", "messaging channel"],
+  ["Safety.hook", "the permission approver hook, removed in run 4: it answered allow over the ask rules"],
+  ["PermissionRequest", "a hook that answers permission requests; native rules and auto mode decide"],
 ];
 const CASE_INSENSITIVE = new Set(["elevenlabs", "telegram"]);
 

@@ -46,7 +46,9 @@ bunx remotion render {composition-id} ~/Downloads/{name}.mp4
 
 ## Tools
 
-No shipped scripts. Render with `bunx remotion render` inside the project; a project that needs a post-pass (loudness, codec params) keeps its own `scripts/Render.ts`.
+**`Tools/FilmStats.ts`: measure a rendered file before calling it done.** After a render, and before saying a reel is ready, run `bun ~/.myos/skills/Remotion/Tools/FilmStats.ts out/film.mp4 --sheet` (needs ffmpeg). It prints length, picture changes per 10 s, motion, darkest and brightest half second, whether there is sound and its loudness (`lufs`; a reel wants about -14), and writes `film-sheet.png`, 30 frames over the whole film, to Read for a black, cropped or frozen stretch. Give it a reference film too and compare the rows. `--json` for data. It measures; it does not judge taste or sync by ear.
+
+Render with `bunx remotion render` inside the project; a project that needs a post-pass (loudness, codec params) keeps its own `scripts/Render.ts`.
 
 ## Links
 

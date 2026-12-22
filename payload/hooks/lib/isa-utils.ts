@@ -505,9 +505,9 @@ export function getSessionAgents(sessionUUID: string): AgentEntry[] {
           name,
           agentType,
           status,
-          task: event.prompt_preview && event.prompt_preview.length > 0
-            ? event.prompt_preview.slice(0, 80)
-            : undefined,
+          // New rows carry no prompt text (AgentInvocation logs its length and
+          // hash); the description is the task. Old rows still have a preview.
+          task: (event.description || event.prompt_preview || "").slice(0, 80) || undefined,
           phase,
         });
       } catch {

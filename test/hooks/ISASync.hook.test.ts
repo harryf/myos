@@ -99,3 +99,25 @@ describe("Anti", () => {
     expect(result.exitCode).toBe(0);
   });
 });
+
+// ISC-176: the registry belongs to the main session.
+describe("subagent calls (stdin carries agent_id)", () => {
+  test("a subagent's Write of an ISA is not synced", async () => {
+    using home = myosHome("isasync-subagent");
+    const isa = home.write("Code/report-tool/ISA.md", CURRENT);
+    const result = await runHook(HOOK, {
+      home,
+      stdin: events.postToolUse("Write", { file_path: isa }, undefined, { agent_id: "agent-abc123", agent_type: "Engineer" }),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe('{"continue":true}');
+    expect(await Bun.file(home.join(WORK_JSON)).exists()).toBe(false);
+  });
+
+  test("Anti: agent_type alone (a main session started with --agent) still syncs", async () => {
+    using home = myosHome("isasync-agent-type");
+    const isa = home.write("Code/report-tool/ISA.md", CURRENT);
+    await runHook(HOOK, { home, stdin: events.postToolUse("Write", { file_path: isa }, undefined, { agent_type: "Engineer" }) });
+    expect((await registry(home)).sessions[CURRENT_SLUG].phase).toBe("climbing");
+  });
+});

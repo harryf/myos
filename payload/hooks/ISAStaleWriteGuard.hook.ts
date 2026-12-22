@@ -12,7 +12,8 @@
  * on disk), so only Write can fail. Not a lock: a crashed session leaves
  * nothing that blocks anyone. Legacy ISAs are exempt. Mode: lib/gates.ts
  * (off passes, log logs would-block to isa-gates.jsonl, block exits 2).
- * Fails open on every error.
+ * Fails open on every error. A subagent's tool call (stdin carries `agent_id`)
+ * is neither recorded nor checked.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ import { gateLog, gateMode, isLegacyIsa } from "./lib/gates";
 import { ISA_LOG, isIsaPath } from "./lib/isa-gates";
 import { parseFrontmatter } from "./lib/isa-utils";
 import { myosPath } from "./lib/paths";
+import { isSubagentCall } from "./lib/subagent";
 
 export const GATE = "ISAStaleWriteGuard";
 const PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -96,7 +98,8 @@ export function check(input: any): string | null {
 if (import.meta.main) {
   let input: any = null;
   try { input = JSON.parse(readFileSync(0, "utf8")); } catch { input = null; }
-  if (input) {
+  // A subagent's call is ignored: the views are the main session's.
+  if (input && !isSubagentCall(input)) {
     if (input.hook_event_name === "PreToolUse") {
       const mode = gateMode();
       const reason = mode === "off" ? null : check(input);

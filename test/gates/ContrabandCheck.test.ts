@@ -33,9 +33,11 @@ const BANNED_SIGNATURES: Array<[string, string]> = [
   ["launchctl load", "install.sh"],
   ["/tmp/pai-", "payload/MYOS/TOOLS/State.ts"],
   ["com.lifeos.", "payload/skills/Scheduler/SKILL.md"],
-  ["TELOS", "payload/MYOS/ALGORITHM/v1.0.0.md"],
+  ["TELOS", "payload/MYOS/ALGORITHM/v1.1.0.md"],
   ["kitty @", "payload/hooks/Tab.hook.ts"],
   ["telegram", "payload/commands/notify.md"],
+  ["Safety.hook", "payload/settings.template.json"],
+  ["PermissionRequest", "payload/settings.template.json"],
 ];
 
 /** A fake repo shaped like this one, with the gate copied into Tools/. */

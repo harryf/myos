@@ -9,33 +9,17 @@
  *   - project ISA: <project>/ISA.md anywhere else; without a `slug:` it is
  *                  keyed `project-<dirname>`
  * A Read of a task ISA only bumps that slug's heartbeat; it never writes.
+ * An ISA written through Bash is ISABashSync's job; both call lib/isa-sync.ts.
+ * A subagent's tool call (stdin carries `agent_id`) is ignored: the registry
+ * belongs to the main session.
  * Prints {"continue":true} and exits 0 on every path.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
-import {
-  ARTIFACT_FILENAME,
-  LEGACY_ARTIFACT_FILENAME,
-  bumpLastToolActivityBySlug,
-  parseFrontmatter,
-  syncToWorkJson,
-} from "./lib/isa-utils";
+import { readFileSync } from "node:fs";
+import { bumpLastToolActivityBySlug } from "./lib/isa-utils";
+import { isaHome, projectSlug, syncIsaFile } from "./lib/isa-sync";
+import { isSubagentCall } from "./lib/subagent";
 
-const WORK_SEGMENT = "MEMORY/WORK/";
-
-/** The ISA's home, or null when the path is not an ISA. */
-export function isaHome(filePath: string): "task" | "project" | null {
-  const name = basename(filePath);
-  if (filePath.includes(WORK_SEGMENT)) {
-    return name === ARTIFACT_FILENAME || name === LEGACY_ARTIFACT_FILENAME ? "task" : null;
-  }
-  return name === ARTIFACT_FILENAME ? "project" : null;
-}
-
-export function projectSlug(isaPath: string): string {
-  const dir = basename(dirname(isaPath)).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `project-${dir || "root"}`;
-}
+export { isaHome, projectSlug };
 
 function main(): void {
   let input: any;
@@ -44,9 +28,9 @@ function main(): void {
   } catch {
     return;
   }
+  if (isSubagentCall(input)) return;
   const filePath: string = input?.tool_input?.file_path || "";
-  const home = isaHome(filePath);
-  if (!home) return;
+  if (!isaHome(filePath)) return;
 
   if (input.tool_name === "Read") {
     const slug = filePath.match(/MEMORY\/WORK\/([^/]+)\//)?.[1];
@@ -54,18 +38,15 @@ function main(): void {
     return;
   }
 
-  if (!existsSync(filePath)) return;
-  const content = readFileSync(filePath, "utf-8");
-  const fm = parseFrontmatter(content);
-  if (!fm) return;
-  if (!fm.slug && home === "project") fm.slug = projectSlug(filePath);
-  syncToWorkJson(fm, filePath, content, input.session_id);
+  syncIsaFile(filePath, input.session_id);
 }
 
-try {
-  main();
-} catch {
-  /* a registry sync must never break a tool call */
+if (import.meta.main) {
+  try {
+    main();
+  } catch {
+    /* a registry sync must never break a tool call */
+  }
+  console.log(JSON.stringify({ continue: true }));
+  process.exit(0);
 }
-console.log(JSON.stringify({ continue: true }));
-process.exit(0);

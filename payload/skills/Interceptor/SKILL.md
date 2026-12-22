@@ -294,6 +294,21 @@ The full per-verb CLI listing: macOS Native (Computer Use), VM Lifecycle, Core B
 - **Never `screencapture`. Never `osascript` for Chrome focus, bounds, tabs, or windows.** Forbidden under Hard Prohibitions. Survives Interceptor failures.
 - **Screenshots go through `Tools/Capture.sh`, never raw `interceptor screenshot`.** Capture.sh runs the preflight gate, enforces the not-Default target check, handles UUID-rot rebind, prefers the DOM-render path, and writes review artifacts to `~/Downloads/`.
 
+## Exact widths: Tools/Viewport.ts
+
+Use it when a claim is about a width: "works at 390 px", "the desktop layout holds at 1440", a breakpoint, a measured fact at a width. `Capture.sh` shoots the test window at whatever size it has; `Viewport.ts` reaches an exact CSS width by zoom, without opening, resizing or focusing any window, and puts the zoom and the showing tab back.
+
+```bash
+bun ~/.myos/skills/Interceptor/Tools/Viewport.ts shot <url> --out ~/Downloads/page.png              # every device: desktop 1440, phone 390 (touch)
+bun ~/.myos/skills/Interceptor/Tools/Viewport.ts shot <url> --out p.png --width phone --height 844  # one phone screen
+bun ~/.myos/skills/Interceptor/Tools/Viewport.ts probe <url> --widths devices --expr "document.documentElement.scrollWidth > innerWidth"   # sideways scroll?
+```
+
+- It runs the preflight gate itself and only ever targets the pinned test context. With the extension disconnected it stops with the gate's exit code: use Claude-in-Chrome `resize_window` for the 390 px look until it connects.
+- A phone width has a short viewport (the window height divided by the zoom): pass `--height 844` or `--full` for a shot.
+- A local file needs "Allow access to file URLs" on the extension in the test profile, or an http address you serve yourself. Viewport starts no server.
+- It refuses a blank frame (12), an error page or a page still loading (15), and a width the zoom cannot reach (13). Full flags and exit codes: `Tools/Viewport.help.md` or `--help`.
+
 ## Delegating to Agents
 
 When spawning agents for Interceptor work:

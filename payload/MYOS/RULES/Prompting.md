@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Ideal-State Prompting (on-demand)
@@ -30,3 +30,4 @@ Three clarifications keep the taxonomy honest, because the keep-classes are exac
 - **`verified-gotcha` needs provenance.** It is the leakiest class; anyone can relabel a pet procedure a "gotcha." A real gotcha points to a dated incident, a failing test, or a reproduction. No provenance → it is not a gotcha, it is methodology, and it is cut. This one bar is what stops the taxonomy from collapsing back to permissive.
 - **The cut governs imperative process, not declarative facts.** Ideal-state prompting deletes *instructions on how to reason*. It does not delete environment facts, domain invariants, API shapes, or worked examples, a few-shot example demonstrates the output contract and is declarative, not choreography. Stripping domain knowledge or examples as "methodology" is over-cutting; the failure mode is symmetric with over-prompting.
 - **The Algorithm is not exempt.** The Algorithm's *gates, artifacts, and telemetry* are system machinery: how the system manages state, evidence, and verification across a task, and those survive the cut as keep-classes. But anything inside the Algorithm that scripts cognition (a mandated restatement ritual, a required premortem line, a self-assigned score) is ordinary choreography and gets cut like anywhere else. Apply exactly this test to the Algorithm itself and remove what fails it. The distinction: choreographing the model's cognition is the BPE sin; sequencing the system's evidence-and-telemetry loop is not, and claiming the second while doing the first is how bad methodology hides.
+- **A preference is never cut.** A preference says what Harry wants (no em dashes, bun always, plan means stop) and survives every trim, audit and ablation, however a score rates it. A prescriptive step says how, and survives only as one of the four keep-classes. Trim and BitterPillEngineering sort a rule into one of the two before judging it.

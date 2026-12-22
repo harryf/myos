@@ -54,9 +54,25 @@ describe("sizes and placeholders", () => {
 });
 
 describe("the Algorithm", () => {
-  test("LATEST names 1.0.0 and the version file exists", () => {
-    expect(version).toBe("1.0.0");
+  test("LATEST names 1.1.0 and the version file exists", () => {
+    expect(version).toBe("1.1.0");
     expect(existsSync(payload(ALGORITHM))).toBe(true);
+  });
+
+  test("carries the rules taken from LifeOS 10 (ISC-178)", () => {
+    const body = read(ALGORITHM);
+    for (const phrase of [
+      "survives two fixes",
+      "never a third patch",
+      "about ten minutes says its ETA",
+      "delta look",
+      "never pauses the unblocked ones",
+      "is changing an API",
+      "is not the outcome",
+      "one real probe",
+    ]) {
+      expect(body, `Algorithm lacks: ${phrase}`).toContain(phrase);
+    }
   });
 
   test("carries no dashboard, terminal, service or speech coupling", () => {
@@ -154,5 +170,27 @@ describe("house style", () => {
       expect(hits.length, `${rel}: ${hits.join(" / ")}`).toBeLessThanOrEqual(1);
       if (hits.length === 1) expect(hits[0]).toStartWith("Provenance:");
     }
+  });
+});
+
+describe("rules taken from LifeOS 10 (ISC-178, ISC-179)", () => {
+  test("Verification.md numbers eleven rules and holds the four new ones", () => {
+    const body = readFileSync(payload("MYOS/RULES/Verification.md"), "utf8");
+    const numbers = [...body.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+    expect(numbers).toEqual(Array.from({ length: 11 }, (_, i) => i + 1));
+    for (const phrase of ["Contract probe before build", "Gate fidelity", "A step is not the outcome", "Media is checked from the export", "NOT MEASURED"]) {
+      expect(body, `Verification.md lacks: ${phrase}`).toContain(phrase);
+    }
+  });
+
+  test("the system prompt states the first sentence status and the narrowed ask rule", () => {
+    const body = readFileSync(payload("MYOS/MYOS_SYSTEM_PROMPT.md"), "utf8");
+    expect(body).toContain("done, needs you, still running or failed");
+    expect(body).toContain("only for what must come from you");
+    expect(body).toContain("never recorded as your agreement");
+  });
+
+  test("Prompting.md protects preferences from a trim", () => {
+    expect(readFileSync(payload("MYOS/RULES/Prompting.md"), "utf8")).toContain("A preference is never cut.");
   });
 });

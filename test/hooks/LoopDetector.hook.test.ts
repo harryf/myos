@@ -109,3 +109,38 @@ describe("Anti", () => {
     expect(result.stdout).toBe("");
   });
 });
+
+// ISC-176: a subagent's tool calls are not the main session's loop.
+describe("subagent calls (stdin carries agent_id)", () => {
+  const SUB = { agent_id: "agent-abc123", agent_type: "Explore" };
+  const subRead = (home: any, file: string) =>
+    runHook(HOOK, { home, stdin: events.postToolUse("Read", { file_path: file }, undefined, SUB) });
+
+  test("three identical subagent calls trip nothing and leave no state", async () => {
+    using home = myosHome("loop-subagent");
+    for (let i = 0; i < 4; i++) {
+      const r = await subRead(home, "a.ts");
+      expect(r.exitCode).toBe(0);
+      expect(contextOf(r)).toBeNull();
+    }
+    expect(await Bun.file(home.join(".myos/MYOS/MEMORY/STATE/loop-detector")).exists()).toBe(false);
+  });
+
+  test("subagent calls do not count toward the parent's window", async () => {
+    using home = myosHome("loop-subagent-mixed");
+    expect(contextOf(await readCall(home, "a.ts"))).toBeNull();
+    await subRead(home, "a.ts");
+    await subRead(home, "a.ts");
+    // Only the parent's second call: no alarm yet.
+    expect(contextOf(await readCall(home, "a.ts"))).toBeNull();
+    expect(contextOf(await readCall(home, "a.ts"))).toContain("[LOOP DETECTED]");
+  });
+
+  test("Anti: agent_type alone (a main session started with --agent) is still watched", async () => {
+    using home = myosHome("loop-agent-type");
+    const call = () => runHook(HOOK, { home, stdin: events.postToolUse("Read", { file_path: "a.ts" }, undefined, { agent_type: "Engineer" }) });
+    await call();
+    await call();
+    expect(contextOf(await call())).toContain("[LOOP DETECTED]");
+  });
+});

@@ -34,7 +34,7 @@ Rank by `bytes_saved × safety` (relocate/tighten above merge). Present the list
 
 A trim edits live doctrine. Before writing any merge/tighten:
 
-1. **Coverage check**: enumerate every proper noun, file path, tool/command name, env-var name, and imperative verb in the ORIGINAL text. Confirm each survives in the replacement. A missing one = the edit drops a directive → **abort this edit, keep the original.**
+1. **Coverage check**: run `bun skills/Trim/Tools/Coverage.ts <original> <replacement>` on the two texts (scratch files); exit 1 names what was lost. By hand it means: enumerate every proper noun, file path, tool/command name, env-var name, and imperative verb in the ORIGINAL text. Confirm each survives in the replacement. A missing one = the edit drops a directive → **abort this edit, keep the original.**
 2. **Re-read** the replacement as the file's reader: does it still compel the same behavior? If weaker, it's a bad trim.
 3. Relocate edits: confirm the moved content landed verbatim in the target file AND the stub points to it before deleting from the source.
 

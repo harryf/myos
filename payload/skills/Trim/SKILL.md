@@ -19,6 +19,7 @@ Reduce an always-on context file back under its byte budget. This is what you DO
 - **Target resolution:** a bare name (`CLAUDE`, `PROJECTS`) resolves against `MYOS/TOOLS/context-budgets.json` plus `MYOS/USER/PROJECTS.md`. No arg → trim whichever file is worst (`bun MYOS/TOOLS/BudgetCheck.ts --json` → highest %).
 - **Order is safest-first:** (1) show state and where the weight sits, (2) mechanical removals (zero risk), (3) semantic trims (human-gated), (4) safety gate, (5) re-check budget. Full steps: `Workflows/Trim.md`.
 - **One tool it orchestrates, never reimplement:** `MYOS/TOOLS/BudgetCheck.ts` (bytes, cap, percent).
+- **The coverage check is a tool:** `bun skills/Trim/Tools/Coverage.ts <original> <replacement>` names every path, flag, tool name, capitalized name and never/always/must/only the replacement lost (exit 1); `--verbatim <excerpt> <reference>` proves a relocated excerpt landed unchanged. Run it before every semantic write, with the old and new text in two scratch files. It does not judge whether the wording still compels: that stays the read-back.
 - **Three semantic moves:** MERGE overlapping rules, TIGHTEN verbose ones, RELOCATE rarely-used detail to an on-demand reference (leave a stub + pointer). For `PROJECTS.md` the relocation target is `MYOS/USER/PROJECTS/<slug>.md`: the index keeps one paragraph per live project.
 - **The invariant:** a trim never drops a distinct directive. If a merge would, keep the original.
 

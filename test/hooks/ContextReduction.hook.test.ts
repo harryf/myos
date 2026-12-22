@@ -52,14 +52,34 @@ describe.skipIf(skipNoJq)("watch-path commands are compressed", () => {
     expect(command).toBe("rtk git status");
   });
 
-  test("npm test → rtk npm test", async () => {
-    const { command } = await rewrite("npm test");
-    expect(command).toBe("rtk npm test");
-  });
+  for (const asked of ["git push", "git push origin main", "git -C /tmp/x push", "npm test", "npm run build", "npx vitest", "docker ps"]) {
+    test(`Anti: ${asked} is on the ask list and is never rewritten or answered allow`, async () => {
+      const { result, command } = await rewrite(asked);
+      expect(command).toBeNull();
+      expect(result.stdout).not.toContain("allow");
+    });
+  }
+
+  for (const compound of [
+    "git status && git push origin main",
+    "git fetch && git reset --hard origin/main",
+    "git add -A; rm -rf build",
+    "git commit -m x && npm install",
+    "git add -A && ~/bin/publish f n --private -y",
+    "git log | head -5",
+    "git show $(cat ref)",
+    "gh api repos/a/b --input .env",
+  ]) {
+    test(`Anti: a chained, piped or .env naming command is never answered allow: ${compound}`, async () => {
+      const { result, command } = await rewrite(compound);
+      expect(command).toBeNull();
+      expect(result.stdout).not.toContain("allow");
+    });
+  }
 
   test("a leading env assignment is preserved through the rewrite", async () => {
-    const { command } = await rewrite("NODE_ENV=production npx vitest run --coverage");
-    expect(command).toBe("NODE_ENV=production rtk vitest run --coverage");
+    const { command } = await rewrite("GIT_PAGER=cat git status --short");
+    expect(command).toBe("GIT_PAGER=cat rtk git status --short");
   });
 
   test("other tool_input fields survive the rewrite untouched", async () => {

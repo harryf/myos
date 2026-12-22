@@ -4,10 +4,13 @@ task: Build myos phases 1 to 5 (repo, launcher, hooks, doctrine, skills, memory 
 slug: 20260927-220000_myos-build
 effort: E4
 phase: complete
-progress: 164/165
+progress: 186/187
+iteration: 5
 mode: algorithm
 started: 2026-09-27T20:05:00+02:00
-updated: 2026-09-28T01:05:00+02:00
+updated: 2026-12-22T16:15:00+01:00
+resumed_at: 2026-12-22T15:08:52.761Z
+resumed_from_phase: complete
 ---
 
 # myos ISA
@@ -237,6 +240,45 @@ Run 3 (2026-09-28, pai retirement, Harry: "we can tar and delete pai"):
 - [x] ISC-164: Anti: `~/.claude-personal` is not deleted from inside this session (the session runs from it); the delete is handed to Harry as two exact commands with the consequences named.
 - [x] ISC-165: Anti: `~/.myos`, `~/.pmai` and the myos repo are untouched by this run.
 
+Run 4 (2026-12-22, LifeOS 10.0.311.1 cherry picks; Harry: "Ok great. Agreed with your approach. Let's do it!"; the review is kept local, out of this public repo). Probe for each is the named test file under `bun test` unless stated.
+
+Security:
+
+- [x] ISC-166: `settings.template.json` registers no `PermissionRequest` hook, and an upgrade drops the stale registration from an existing `settings.json` (MergeSettings test on a fixture).
+- [x] ISC-167: `Inference.ts` sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in every child env and passes no `--allowedTools Read` (test reads the spawn arguments through a fake `claude` on PATH).
+- [x] ISC-168: EventLogger writes no secret shaped value: a GitHub, Anthropic, AWS, Slack and Bearer specimen on stdin each come out masked, and its log files are created 0600.
+- [x] ISC-169: The template allow list holds none of `sed`, `awk`, `find`, `tee`, `cp`, `mv`, `ln`, `chmod`, `env:*`; an upgrade removes exactly those retired rules from an existing `settings.json` and nothing the user added.
+- [x] ISC-170: A shell read of a `.env` file is not pre approved: the template carries a rule for it that `PermissionRulesCheck.ts` accepts.
+- [x] ISC-171: PublicPushGate asks GitHub for visibility on every push (no 24 hour cache for a "private" answer), scans the ref being pushed, and its AWS and GitHub token shapes have boundaries and cover `gho_`, `ghs_`, `ghu_`.
+- [x] ISC-172: SessionCleanup leaves `phase` alone on an ISA with open claims.
+- [x] ISC-173: MergeSettings refuses an overlay that would drop a shipped `deny` rule unless a flag says so.
+
+myos faults:
+
+- [x] ISC-174: An ISA written through Bash (heredoc, `sed -i`, a script) reaches `work.json`: ISASync sees it on PostToolUse Bash.
+- [x] ISC-175: The statusline shows the five hour and seven day rate limits when stdin carries `rate_limits`, and nothing when it does not.
+- [x] ISC-176: LoopDetector, ISASync and ISAStaleWriteGuard ignore tool calls whose stdin carries an `agent_id`.
+- [x] ISC-177: A SubagentStart hook hands every subagent a digest under 2,000 characters with the house rules (no em dash, bun and TypeScript, no session links, sandbox, raw data back).
+
+Doctrine:
+
+- [x] ISC-178: `RULES/Verification.md` holds the rules step is not outcome, media from a frame, contract probe, gate fidelity; the Algorithm is v1.1.0 with fresh diagnosis after two failed fixes, ETA and slice, delta look, blocked never pauses unblocked, consumers are an API; the system prompt states the first line status and the narrowed ask rule. `BudgetCheck.ts` and StyleCheck exit 0.
+- [x] ISC-179: `RULES/Prompting.md` says a stated preference is never cut by Trim or an audit.
+
+Lifted tools (each with a test and a corpus row, provenance line naming the LifeOS file and MIT licence):
+
+- [x] ISC-180: `Deadline.ts`, `RmPreview.ts`, `CommitOwn.ts`, `GitHarden.ts` in `MYOS/TOOLS`.
+- [x] ISC-181: `Viewport.ts` (with its helpers) in the Interceptor skill, `FilmStats.ts` in the Remotion skill, `Coverage.ts` in the Trim skill.
+- [x] ISC-182: `Sessions.ts restore` lists sessions of the last 24 hours whose last turn never closed and prints one `myos --resume <id>` line per session with its cwd.
+
+Whole run:
+
+- [x] ISC-183: `bun test`, `TestCoverageCheck`, `ContrabandCheck`, `PermissionRulesCheck`, `BudgetCheck` all pass on the final tree.
+- [x] ISC-184: A Max second look read the security diff and each finding is adopted, rebutted or deferred in Decisions.
+- [x] ISC-185: Anti: no test or build step wrote into the real `~/.myos`; the install happens once, at the end, on Harry's word.
+- [x] ISC-186: Anti: no voice, notification, server, daemon, other vendor or coaching code came in (`ContrabandCheck.ts`).
+- [x] ISC-187: Anti: nothing is pushed or released without Harry's word.
+
 ## Test Strategy
 
 | isc | type | check | threshold | tool |
@@ -303,6 +345,12 @@ Run 3 (2026-09-28, pai retirement, Harry: "we can tar and delete pai"):
 - 2026-09-28 00:20: Independent review of the hooks layer: 15 findings. Sent to the hooks builder for fixing: the T5/TF early return that let a publicity phrased deploy claim through (blocker); per session last-response.txt; getMyosDir fallback and the hardcoded ~/.myos paths; Pulse leftovers and the execSync tail in isa-utils; unbounded transcript read in hook-io; VERIFGATE_* switches folded into gates.ts; positive controls for the kill switch tests; per session last-block and latch files written atomically; TaskGovernance state under MEMORY/STATE; identity.ts deleted; URL masking before sentence splitting; the duplicated env table in gates.ts. Declined: neutralising Harry's name and paths in the autoMode prose (myos is his single user system; the private repo holds nothing but his setup) and the compaction truncation window in work-events.ts (documented instead).
 - 2026-09-28 01:00: Harry confirmed the first `myos` session works and asked to tar and delete pai once the memories are migrated. Migration re-verified (ISC-161), archive written and checked (ISC-162, 163). The delete is not run from this session: it runs inside `~/.claude-personal` and would remove its own config dir, login state and transcript mid session. Handed to Harry as two commands to run from a plain terminal after closing this session. Not migrated on purpose and present only in the tarball: 653 MB of LEARNING failure transcripts, 495 MB of session transcripts (MyTokens has read them), three Claude Code auto memory notes (covered by PROJECTS.md; auto memory is off in myos).
 - 2026-09-27 21:25: Two pai files changed after session start: `settings.json` at 19:50:18 (the `/model` command Harry ran at session start saved the default) and a `skills/synced` manifest at 21:18:22 (Claude Code skill sync). Neither was written by this run; ISC-26 holds.
+- 2026-12-22 15:25: Run 4 scope. Built: the six security fixes, the myos faults found by the review, twelve rules, nine lifted files. Left for a later run: skill updates (SystemsThinking, RootCauseAnalysis, Science, BitterPillEngineering), new skills, proof of a fix, the bytes check in `~/bin/publish`, a complaint ledger, the Bash sandbox, moving the push gate into a git pre-push hook. PublicPushGate was fixed in place.
+- 2026-12-22 15:40: Found during the build: `ContextReduction.hook.sh` rewrote `git push` to `rtk git push` and answered allow. Ask list commands are no longer rewritten.
+- 2026-12-22 15:55: Max second look, no blocker, six should fix. Adopted: S1 chained, piped and .env commands never rewritten (ContextReduction); S2 curl upload and quoted .env forms ask; S3 GitHarden command line runs read subcommands only; S4 redactor covers user:pass, Basic auth and long hex, and masks .env lines; S5 the myos .env rules ask, never deny; S6 the evidence map restored in Verification rule 1. Also adopted: N2 gh timeout, N3 linear redaction, N10 stale comments. Deferred, not fixed: N1 one scheduled prompt job to run after install; N4 a second session can take over an ISA row by reading the file within the window; N5 a project ISA with standing open claims keeps its row live; N6 settings.json is written without temp plus rename (older than this run); N7 hard_deny has no `$defaults` (unverified whether it needs one); N8 other allowed commands that can write (curl, open, git checkout, git branch).
+- 2026-12-22 16:07: No delta look by Max on the fixes to his own findings; they closed on tests (1,053 pass) at Harry's "Install and push". Named skip.
+- 2026-12-22 16:08: Installed on Harry's word, pushed on Harry's word. Plain push, no tag, VERSION stays 0.1.0. The repo is public on GitHub, so the review report with its usage numbers stays local (`.git/info/exclude`) and the three local commits were folded into one without it.
+- D-auto-2026-12-22T15:08:52.761Z: Auto-resumed from complete to learn at 2026-12-22T15:08:52.761Z: iteration 5
 
 ## Changelog
 
@@ -469,3 +517,15 @@ Run 3 (pai retirement):
 - ISC-163: 18,259 entries in the tar, 18,259 files on disk at the same moment; sha256 prefix 621d8517f631fcb9.
 - ISC-164: no `rm` was run; this session's config dir is `~/.claude-personal` (`readlink ~/.claude`), so the two delete commands are handed to Harry in the summary with the consequences.
 - ISC-165: no command in this run wrote under `~/.myos`, `~/.pmai` or the repo other than this ISA and its commit.
+
+Run 4 (2026-12-22), commit ce60475:
+
+- ISC-166 to ISC-177: the named tests under `test/hooks` and `test/tools`; installed `settings.json` read back with jq: `PermissionRequest` empty, no Safety command, 11 allow rules gone, 0 deny rules lost, no other key changed.
+- ISC-178, ISC-179: `test/doctrine/Doctrine.test.ts`; BudgetCheck 78%; StyleCheck 0 errors.
+- ISC-180 to ISC-182: `test/tools` and `test/skills` files named in the corpus; `Sessions.ts restore` run on the real install (read only): "No session was cut off in the last 24h".
+- ISC-183: `bun test` 1,053 pass, 1 skip, 0 fail; TestCoverageCheck 65 of 65; ContrabandCheck clean; PermissionRulesCheck 356 rules valid.
+- ISC-184: Max report dispositioned in Decisions.
+- ISC-185: builders report reads only under the real home (two directory listings, against the brief); no write. One install, 16:08.
+- ISC-186: ContrabandCheck clean; the loopback server in upstream LocalPage.ts was cut.
+- ISC-187: pushed after "Install and push".
+- Not proven by this run: a permission prompt on a real `git push` in a new session; a real image call through Inference; Viewport in a real browser; the statusline against live stdin; the new ask patterns against the live CLI.

@@ -637,3 +637,294 @@ describe("Anti", () => {
 
 // keep the import used even if a future edit drops the last writeFileSync call
 void writeFileSync;
+
+// ---------------------------------------------------------------------------
+// Run 4: retired allow rules (ISC-169), .env shell reads (ISC-170),
+// shipped deny rules (ISC-173), autoMode "$defaults"
+// ---------------------------------------------------------------------------
+
+const run4 = await import(repoPath(TOOL));
+
+function shippedTemplate(home = "/h/.myos"): any {
+  return JSON.parse(readFileSync(`${PAYLOAD}/settings.template.json`, "utf8").replaceAll("__MYOS_HOME__", home));
+}
+
+async function upgradeCli(home: ReturnType<typeof tempHome>, args: string[] = []) {
+  return run(
+    [bunExe(), repoPath(TOOL), "--upgrade", "--template", home.join("template.json"), "--existing", home.join(".myos/settings.json"), ...args],
+    { env: home.env() },
+  );
+}
+
+describe("retired allow rules (ISC-169)", () => {
+  const RETIRED = ["sed", "awk", "find", "fd", "tee", "cp", "mv", "ln", "chmod", "env", "command"].map((head) => `Bash(${head}:*)`);
+
+  test("the retirement list is exactly the eleven blanket rules the template once shipped", () => {
+    expect([...run4.RETIRED_ALLOW_RULES].sort()).toEqual([...RETIRED].sort());
+  });
+
+  test("the template allow list holds none of them, and keeps the everyday ones", () => {
+    const { allow, ask, deny } = shippedTemplate().permissions;
+    for (const rule of RETIRED) {
+      expect(allow, `${rule} is still pre approved`).not.toContain(rule);
+      // retired means "judged per call", not "moved": a retired string shipped anywhere would be re-added by the fold
+      expect([...ask, ...deny]).not.toContain(rule);
+    }
+    for (const kept of ["bun", "bunx", "rg", "cat", "curl", "gh", "interceptor"]) {
+      expect(allow).toContain(`Bash(${kept}:*)`);
+    }
+  });
+
+  test("an upgrade removes exactly the retired strings from allow and nothing the user added", async () => {
+    using home = tempHome("upgrade-retire");
+    const template = { permissions: { allow: ["Read", "Bash(cat:*)"], ask: ["Bash(rm:*)"], deny: ["Bash(mkfs*)"] } };
+    const mine = ["Bash(sed -n:*)", "Bash(find . -name:*)", "Bash(mytool:*)", "Bash(cp -n:*)"];
+    home.write("template.json", JSON.stringify(template));
+    home.write(".myos/settings.json", JSON.stringify({
+      permissions: {
+        allow: ["Read", "Bash(cat:*)", ...RETIRED, ...mine],
+        // a retired string the user chose to be asked about is the user's, not the template's
+        ask: ["Bash(rm:*)", "Bash(scp:*)"],
+        deny: ["Bash(mkfs*)", "Bash(mine:*)"],
+      },
+    }, null, 2) + "\n");
+
+    const dry = await upgradeCli(home);
+    expect(dry.exitCode).toBe(0);
+    expect(dry.stdout).toContain("11 settings change(s) would apply");
+    for (const rule of RETIRED) expect(dry.stdout).toContain(`- permissions.allow: retired ${rule}`);
+    for (const rule of mine) expect(dry.stdout).not.toContain(rule);
+
+    const applied = await upgradeCli(home, ["--apply"]);
+    expect(applied.exitCode).toBe(0);
+    const after = JSON.parse(readFileSync(home.join(".myos/settings.json"), "utf8")).permissions;
+    expect(after.allow).toEqual(["Read", "Bash(cat:*)", ...mine]);
+    expect(after.ask).toEqual(["Bash(rm:*)", "Bash(scp:*)"]);
+    expect(after.deny).toEqual(["Bash(mkfs*)", "Bash(mine:*)"]);
+
+    const again = await upgradeCli(home, ["--apply"]);
+    expect(again.stdout).toContain("already carries every shipped setting");
+  });
+
+  test("a retired rule the user keeps in ask or deny is left where it is", () => {
+    const existing: any = { permissions: { allow: ["Bash(tee:*)"], ask: ["Bash(mv:*)"], deny: ["Bash(chmod:*)"] } };
+    expect(run4.retireAllowRules(existing)).toEqual(["Bash(tee:*)"]);
+    expect(existing.permissions).toEqual({ allow: [], ask: ["Bash(mv:*)"], deny: ["Bash(chmod:*)"] });
+  });
+
+  test("settings without a permissions block or an allow array are left alone", () => {
+    expect(run4.retireAllowRules({})).toEqual([]);
+    expect(run4.retireAllowRules({ permissions: { allow: "Bash(sed:*)" } })).toEqual([]);
+    expect(run4.retireAllowRules(null)).toEqual([]);
+  });
+});
+
+describe("a shell read of a .env file is not pre approved (ISC-170)", () => {
+  // Every allow listed command that prints, searches or sends a file's contents.
+  const READERS = [
+    "cat", "bat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "cut", "sort", "uniq", "tr",
+    "paste", "column", "comm", "diff", "cmp", "hexdump", "xxd", "od", "strings", "jq", "yq", "curl", "gh",
+  ];
+
+  test("each pre approved reader has ask rules for a .env path in the three places it can stand", () => {
+    const { allow, ask } = shippedTemplate().permissions;
+    for (const reader of READERS) {
+      expect(allow, `${reader} is expected in allow`).toContain(`Bash(${reader}:*)`);
+      for (const shape of [`Bash(${reader} .env*)`, `Bash(${reader} * .env*)`, `Bash(${reader} */.env*)`]) {
+        expect(ask, `missing ${shape}`).toContain(shape);
+      }
+    }
+  });
+
+  // A deny is absolute and these match any command that merely mentions the path (a grep for the
+  // string, a commit message naming it, `ls ~/.myos/.env.example`), so they ask.
+  const MYOS_ENV = (home: string) => [
+    "Bash(*~/.myos/.env*)", "Bash(*$HOME/.myos/.env*)", "Bash(*${HOME}/.myos/.env*)", "Bash(*$MYOS_HOME/.env*)", `Bash(*${home}/.env*)`,
+  ];
+
+  test("the myos .env asks for every shell command, by each way of naming it, and is denied by none", () => {
+    const { ask, deny } = shippedTemplate("/Users/x/.myos").permissions;
+    for (const rule of MYOS_ENV("/Users/x/.myos")) {
+      expect(ask, `missing ${rule}`).toContain(rule);
+      expect(deny, `${rule} is a deny: it would refuse a command that only mentions the path`).not.toContain(rule);
+    }
+    expect(deny.filter((rule: string) => rule.startsWith("Bash(") && rule.includes(".env"))).toEqual([]);
+  });
+
+  test("the upload form of curl and a quoted name for cat ask too", () => {
+    const { ask } = shippedTemplate().permissions;
+    for (const rule of ["Bash(curl *@.env*)", "Bash(curl *@*/.env*)", 'Bash(cat ".env*)', "Bash(cat '.env*)"]) {
+      expect(ask, `missing ${rule}`).toContain(rule);
+    }
+  });
+
+  test("the docs say the myos .env rules ask and that the .env rules are a speed bump", () => {
+    const docs: string = shippedTemplate()._permissionsDocs;
+    expect(docs).toContain("speed bump, not a wall");
+    expect(docs).toContain("ask and must never be a deny");
+  });
+
+  test("the merger keeps every one of them (none names an unknown tool)", () => {
+    const template = shippedTemplate();
+    const guards = [...template.permissions.ask, ...template.permissions.deny].filter((rule: string) => rule.includes(".env"));
+    expect(guards.length).toBeGreaterThanOrEqual(READERS.length * 3 + 5 + 4);
+    for (const rule of guards) expect(permissionRuleRejectionReason(rule)).toBeNull();
+  });
+
+  test("an upgrade carries the guards into an existing settings.json", () => {
+    const existing: any = { permissions: { allow: ["Bash(cat:*)"], ask: [], deny: [] } };
+    foldTemplateAdditions(existing, shippedTemplate(), "/h/.myos");
+    expect(existing.permissions.ask).toContain("Bash(cat .env*)");
+    expect(existing.permissions.ask).toContain("Bash(*~/.myos/.env*)");
+    expect(existing.permissions.deny).not.toContain("Bash(*~/.myos/.env*)");
+  });
+
+  test("an upgrade from the HEAD template passes the shipped deny guard and ends with the five rules in ask", async () => {
+    // The three rules never shipped as denies in a commit, so no install holds them in deny and no
+    // retirement entry is needed. This pins it: the last committed template upgrades cleanly.
+    const head = await run(["git", "show", "HEAD:payload/settings.template.json"], { cwd: repoPath(".") });
+    if (head.exitCode !== 0) throw new Error(`git show failed: ${head.output}`);
+    using home = tempHome("upgrade-from-head");
+    const at = home.join(".myos");
+    home.write("template.json", readFileSync(`${PAYLOAD}/settings.template.json`, "utf8").replaceAll("__MYOS_HOME__", at));
+    home.write(".myos/settings.json", head.stdout.replaceAll("__MYOS_HOME__", at));
+    const headDeny: string[] = JSON.parse(head.stdout).permissions.deny;
+
+    const result = await upgradeCli(home, ["--apply"]);
+    expect(result.stderr).not.toContain("shipped deny rule");
+    expect(result.exitCode).toBe(0);
+    const after = JSON.parse(readFileSync(home.join(".myos/settings.json"), "utf8")).permissions;
+    for (const rule of MYOS_ENV(at)) {
+      expect(after.ask, `missing ${rule}`).toContain(rule);
+      expect(after.deny).not.toContain(rule);
+    }
+    for (const rule of headDeny) expect(after.deny, `lost ${rule}`).toContain(rule.replaceAll("__MYOS_HOME__", at));
+  });
+});
+
+describe("shipped deny rules are never dropped silently (ISC-173)", () => {
+  async function overlay(home: ReturnType<typeof tempHome>, args: string[] = []) {
+    return run(
+      [bunExe(), repoPath(TOOL), "--system", home.join(".myos/system.json"), "--user", home.join(".myos/user.json"), "--output", home.join(".myos/settings.json"), ...args],
+      { env: home.env() },
+    );
+  }
+  const system = { permissions: { allow: ["Read"], deny: ["Bash(mkfs*)", "Edit(/etc/**)"] } };
+
+  test("an overlay whose deny array replaces the shipped one is refused, and nothing is written", async () => {
+    using home = tempHome("deny-overlay");
+    home.write(".myos/system.json", JSON.stringify(system));
+    home.write(".myos/user.json", JSON.stringify({ permissions: { deny: ["Bash(mkfs*)", "Bash(mine:*)"] } }));
+    const result = await overlay(home);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("would drop 1 shipped deny rule");
+    expect(result.stderr).toContain("Edit(/etc/**)");
+    expect(result.stderr).toContain("--allow-deny-removal");
+    expect(() => readFileSync(home.join(".myos/settings.json"))).toThrow();
+  });
+
+  test("an empty deny array in the overlay is a removal too", async () => {
+    using home = tempHome("deny-overlay-empty");
+    home.write(".myos/system.json", JSON.stringify(system));
+    home.write(".myos/user.json", JSON.stringify({ permissions: { deny: [] } }));
+    const result = await overlay(home);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("would drop 2 shipped deny rule");
+  });
+
+  test("--allow-deny-removal lets it through and still says what went", async () => {
+    using home = tempHome("deny-overlay-flag");
+    home.write(".myos/system.json", JSON.stringify(system));
+    home.write(".myos/user.json", JSON.stringify({ permissions: { deny: ["Bash(mine:*)"] } }));
+    const result = await overlay(home, ["--allow-deny-removal"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("Bash(mkfs*)");
+    expect(JSON.parse(readFileSync(home.join(".myos/settings.json"), "utf8")).permissions.deny).toEqual(["Bash(mine:*)"]);
+  });
+
+  test("an overlay that appends to deny, or leaves it alone, passes", async () => {
+    using home = tempHome("deny-overlay-append");
+    home.write(".myos/system.json", JSON.stringify(system));
+    home.write(".myos/user.json", JSON.stringify({ permissions: { deny: { __merge: "append", values: ["Bash(mine:*)"] } } }));
+    const result = await overlay(home);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(home.join(".myos/settings.json"), "utf8")).permissions.deny).toEqual(["Bash(mkfs*)", "Edit(/etc/**)", "Bash(mine:*)"]);
+  });
+
+  test("--check refuses the same overlay", async () => {
+    using home = tempHome("deny-overlay-check");
+    home.write(".myos/system.json", JSON.stringify(system));
+    home.write(".myos/user.json", JSON.stringify({ permissions: { deny: [] } }));
+    home.write(".myos/settings.json", "{}");
+    const result = await run(
+      [bunExe(), repoPath(TOOL), "--system", home.join(".myos/system.json"), "--user", home.join(".myos/user.json"), "--check", home.join(".myos/settings.json")],
+      { env: home.env() },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("would drop 2 shipped deny rule");
+  });
+
+  test("an upgrade that would leave a shipped deny rule out is refused, and the file is untouched", async () => {
+    // The one way an additive upgrade loses a deny rule: the template ships one the pruner drops.
+    using home = tempHome("deny-upgrade");
+    home.write("template.json", JSON.stringify({ env: { NEW: "1" }, permissions: { deny: ["Bash(mkfs*)", "MultiEdit(/etc/**)"] } }));
+    home.write(".myos/settings.json", JSON.stringify({ env: {}, permissions: { deny: ["Bash(mkfs*)", "MultiEdit(/etc/**)"] } }, null, 2) + "\n");
+    const before = readFileSync(home.join(".myos/settings.json"), "utf8");
+
+    const result = await upgradeCli(home, ["--apply"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("would drop 1 shipped deny rule");
+    expect(result.stderr).toContain("MultiEdit(/etc/**)");
+    expect(readFileSync(home.join(".myos/settings.json"), "utf8")).toBe(before);
+
+    const allowed = await upgradeCli(home, ["--apply", "--allow-deny-removal"]);
+    expect(allowed.exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(home.join(".myos/settings.json"), "utf8")).permissions.deny).toEqual(["Bash(mkfs*)"]);
+  });
+
+  test("a shipped deny rule the user moved to allow stays there, and the upgrade says so each run", async () => {
+    using home = tempHome("deny-upgrade-moved");
+    home.write("template.json", JSON.stringify({ permissions: { deny: ["Bash(mkfs*)"] } }));
+    home.write(".myos/settings.json", JSON.stringify({ permissions: { allow: ["Bash(mkfs*)"], deny: [] } }, null, 2) + "\n");
+    const before = readFileSync(home.join(".myos/settings.json"), "utf8");
+    const result = await upgradeCli(home, ["--apply"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("note: shipped deny rule Bash(mkfs*) sits in your allow list");
+    expect(readFileSync(home.join(".myos/settings.json"), "utf8")).toBe(before);
+  });
+
+  test("the retirement list and the shipped template never overlap, so a retirement cannot remove a shipped rule", () => {
+    const { allow, ask, deny } = shippedTemplate().permissions;
+    const shipped = new Set([...allow, ...ask, ...deny]);
+    for (const rule of run4.RETIRED_ALLOW_RULES) expect(shipped.has(rule)).toBe(false);
+  });
+
+  test("shippedDenyMissing compares by membership, not by length", () => {
+    expect(run4.shippedDenyMissing({ permissions: { deny: ["a", "b"] } }, { permissions: { deny: ["a", "c"] } })).toEqual(["b"]);
+    expect(run4.shippedDenyMissing({ permissions: { deny: ["a"] } }, {})).toEqual(["a"]);
+    expect(run4.shippedDenyMissing({}, { permissions: { deny: ["a"] } })).toEqual([]);
+  });
+});
+
+describe('autoMode "$defaults"', () => {
+  test("the template's allow and environment lists start with it, so the built in entries stay in force", () => {
+    const { autoMode } = shippedTemplate();
+    expect(autoMode.allow[0]).toBe("$defaults");
+    expect(autoMode.environment[0]).toBe("$defaults");
+  });
+
+  test("an upgrade puts it first in an existing list that lacks it, and keeps the user's lines", () => {
+    const template = { autoMode: { allow: ["$defaults", "shipped line"], environment: ["$defaults"], hard_deny: ["Bash(mkfs*)"] } };
+    const existing: any = { autoMode: { allow: ["my line"], environment: ["$defaults", "mine"], hard_deny: [] } };
+    const changes = foldTemplateAdditions(existing, template, "/h/.myos");
+    expect(existing.autoMode).toEqual({ allow: ["$defaults", "my line"], environment: ["$defaults", "mine"], hard_deny: [] });
+    expect(changes).toEqual([{ kind: "key", detail: 'autoMode.allow: "$defaults" (keeps the built in entries)' }]);
+    expect(foldTemplateAdditions(existing, template, "/h/.myos")).toEqual([]);
+  });
+
+  test("a list the user does not have, or a template without the marker, changes nothing", () => {
+    const existing: any = { autoMode: { allow: ["my line"] } };
+    expect(foldTemplateAdditions(existing, { autoMode: { allow: ["x"], environment: ["$defaults"] } }, "/h/.myos")).toEqual([]);
+    expect(existing.autoMode).toEqual({ allow: ["my line"] });
+  });
+});

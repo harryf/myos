@@ -262,3 +262,143 @@ describe("extractEnvelope", () => {
     expect(extractEnvelope("{not json at all")).toBeUndefined();
   });
 });
+
+/**
+ * ISC-167: the child `claude` is a headless reader of text the caller did not
+ * write (transcripts, pages, feeds). Everything here is observed through a fake
+ * `claude` on PATH that records its argv, env and stdin: no model is called.
+ */
+describe("the claude child (fake claude on PATH)", () => {
+  // 1x1 transparent PNG
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  const RESULT = '{"type":"result","subtype":"success","is_error":false,"result":"seen","modelUsage":{"claude-sonnet-5":{"outputTokens":3}}}';
+
+  /** A stub that records what it was given, then prints `lines` as its stdout. */
+  function stub(home: ReturnType<typeof tempHome>, lines: string[], readStdin = true): { bin: string; rec: string } {
+    const bin = home.mkdir("stubbin");
+    const rec = home.mkdir("rec");
+    home.write("out.txt", lines.join("\n") + "\n");
+    home.write("stubbin/claude", [
+      "#!/bin/bash",
+      `printf "%s\\n" "$@" > "${rec}/args"`,
+      `/usr/bin/env > "${rec}/env"`,
+      readStdin ? `/bin/cat > "${rec}/stdin"` : "exec 0<&-",
+      `/bin/cat "${home.join("out.txt")}"`,
+    ].join("\n"));
+    fs.chmodSync(home.join("stubbin/claude"), 0o755);
+    return { bin, rec };
+  }
+
+  function call(home: ReturnType<typeof tempHome>, bin: string, args: string[], extra: Record<string, string> = {}) {
+    return run([bunExe(), repoPath(TOOL), "--level", "medium", ...args], {
+      env: { ...home.env({ PATH: `${bin}:/usr/bin:/bin` }), ...extra },
+    });
+  }
+
+  test("every child gets CLAUDE_CODE_DISABLE_FILE_MENTIONS=1, so an @path in outside text stays text", async () => {
+    using home = tempHome("inference-mentions");
+    const { bin, rec } = stub(home, [RESULT]);
+    const result = await call(home, bin, ["sys", "summarise this: @~/.myos/.env"]);
+    expect(result.exitCode).toBe(0);
+    expect(fs.readFileSync(`${rec}/env`, "utf8")).toMatch(/^CLAUDE_CODE_DISABLE_FILE_MENTIONS=1$/m);
+    // the mention travels as plain text, untouched
+    expect(fs.readFileSync(`${rec}/stdin`, "utf8")).toBe("summarise this: @~/.myos/.env");
+  });
+
+  test("a text call has no tool, no user MCP server, and the plain json envelope", async () => {
+    using home = tempHome("inference-args");
+    const { bin, rec } = stub(home, [RESULT]);
+    await call(home, bin, ["sys", "hello"]);
+    const args = fs.readFileSync(`${rec}/args`, "utf8");
+    expect(args).toContain("--tools\n\n");
+    expect(args).toContain("--strict-mcp-config\n");
+    expect(args).toContain("--output-format\njson\n");
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toContain("--input-format");
+  });
+
+  test("an image goes inline as a base64 block on stdin: no Read tool, no @path", async () => {
+    using home = tempHome("inference-image");
+    const { bin, rec } = stub(home, ['{"type":"system","subtype":"init"}', '{"type":"assistant","message":{}}', RESULT]);
+    const png = home.join("shot.png");
+    fs.writeFileSync(png, PNG);
+
+    const result = await call(home, bin, ["--image", png, "sys", "what is this?"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("seen");
+
+    const args = fs.readFileSync(`${rec}/args`, "utf8");
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toMatch(/^Read$/m);
+    expect(args).toContain("--tools\n\n");
+    expect(args).toContain("--input-format\nstream-json\n");
+    expect(args).toContain("--output-format\nstream-json\n");
+    expect(args).toContain("--verbose\n");
+
+    const stdin = fs.readFileSync(`${rec}/stdin`, "utf8");
+    expect(stdin).not.toContain(`@${png}`);
+    expect(stdin.endsWith("\n")).toBe(true);
+    const message = JSON.parse(stdin);
+    expect(message.type).toBe("user");
+    expect(message.message.role).toBe("user");
+    expect(message.message.content).toEqual([
+      { type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } },
+      { type: "text", text: "what is this?" },
+    ]);
+  });
+
+  test("a file that is not a PNG, JPEG, GIF or WebP is refused before any child starts", async () => {
+    using home = tempHome("inference-notimage");
+    const { bin, rec } = stub(home, [RESULT]);
+    const secret = home.write("notes.txt", "TOKEN=abc");
+    const result = await call(home, bin, ["--image", secret, "sys", "read it"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("not a PNG, JPEG, GIF or WebP image");
+    expect(fs.existsSync(`${rec}/args`)).toBe(false);
+  });
+
+  test("USER is filled from `id -un` when the env lacks it (launchd hands a job only PATH and HOME)", async () => {
+    using home = tempHome("inference-user");
+    const { bin, rec } = stub(home, [RESULT]);
+    await call(home, bin, ["sys", "hello"]);
+    const me = Bun.spawnSync(["/usr/bin/id", "-un"]).stdout.toString().trim();
+    expect(me.length).toBeGreaterThan(0);
+    expect(fs.readFileSync(`${rec}/env`, "utf8")).toMatch(new RegExp(`^USER=${me}$`, "m"));
+  });
+
+  test("a USER the caller set is left alone", async () => {
+    using home = tempHome("inference-user-kept");
+    const { bin, rec } = stub(home, [RESULT]);
+    await call(home, bin, ["sys", "hello"], { USER: "somebody" });
+    expect(fs.readFileSync(`${rec}/env`, "utf8")).toMatch(/^USER=somebody$/m);
+  });
+
+  test("a child that closes stdin early does not crash the caller (EPIPE)", async () => {
+    using home = tempHome("inference-epipe");
+    const { bin } = stub(home, [RESULT], false);
+    // well past the 64 KB pipe buffer, so the write is still pending when the child goes away
+    const result = await call(home, bin, ["sys", "x".repeat(600_000)]);
+    expect(result.stderr).not.toContain("EPIPE");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("seen");
+  });
+
+  test("myos's own config dir rule still reaches the child", async () => {
+    using home = tempHome("inference-configdir-child");
+    const { bin, rec } = stub(home, [RESULT]);
+    await call(home, bin, ["sys", "hello"]);
+    expect(fs.readFileSync(`${rec}/env`, "utf8")).toContain(`CLAUDE_CONFIG_DIR=${home.join(".myos")}\n`);
+  });
+});
+
+describe("extractEnvelope on stream-json output", () => {
+  test("takes the result line even when another JSON line follows it", () => {
+    const stream = '{"type":"system","subtype":"init"}\n{"type":"result","result":"ok"}\n{"type":"system","subtype":"session_end"}';
+    expect(extractEnvelope(stream)).toEqual({ type: "result", result: "ok" });
+  });
+
+  test("an array of events resolves to its result element", () => {
+    const array = JSON.stringify([{ type: "system" }, { type: "result", result: "ok" }]);
+    expect(extractEnvelope(array)).toEqual({ type: "result", result: "ok" });
+  });
+});

@@ -7,6 +7,6 @@
   "budgets": [
     { "path": "CLAUDE.md", "maxBytes": 6000, "note": "operational rules + routing table only; everything else loads on demand" },
     { "path": "MYOS/MYOS_SYSTEM_PROMPT.md", "maxBytes": 6000, "note": "constitutional; survives compaction, so every byte is paid for on every turn" },
-    { "path": "MYOS/ALGORITHM/v1.0.0.md", "maxBytes": 12000, "note": "read at the start of every build run; bump this row when LATEST moves" }
+    { "path": "MYOS/ALGORITHM/v1.1.0.md", "maxBytes": 12000, "note": "read at the start of every build run; bump this row when LATEST moves" }
   ]
 }

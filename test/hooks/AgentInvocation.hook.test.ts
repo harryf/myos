@@ -37,7 +37,11 @@ describe("lifecycle capture", () => {
     expect(row.event).toBe("subagent_start");
     expect(row.subagent_type).toBe("Explore");
     expect(row.description).toBe("map the hooks surface");
-    expect(row.prompt_preview).toContain("hook registration");
+    // The prompt itself is not logged (it can carry anything): length and a hash are.
+    expect(row.prompt_preview).toBeUndefined();
+    expect(JSON.stringify(row)).not.toContain("hook registration");
+    expect(row.prompt_chars).toBe(DISPATCH.prompt.length);
+    expect(row.prompt_sha256).toBe(new Bun.CryptoHasher("sha256").update(DISPATCH.prompt).digest("hex"));
 
     const starts = JSON.parse(await Bun.file(home.join(STARTS_FILE)).text());
     expect(Object.keys(starts)).toEqual([`${SESSION_ID}::map the hooks surface`]);

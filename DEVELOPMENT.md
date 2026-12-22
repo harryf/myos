@@ -1,6 +1,6 @@
 # DEVELOPMENT: how this codebase works
 
-Maintainer guide for myos. The system of record for goals, criteria and decisions is [ISA.md](ISA.md); the plan the repo was built from is [PLAN.md](PLAN.md); the data move from the old setup is [MIGRATION.md](MIGRATION.md). Private single author repo: commits go to `main`, no branches.
+Maintainer guide for myos. The system of record for goals, criteria and decisions is [ISA.md](ISA.md); the plan the repo was built from is [PLAN.md](PLAN.md); the data move from the old setup is [MIGRATION.md](MIGRATION.md). Single author repo, public on GitHub: commits go to `main`, no branches, and nothing from `~/.myos` (logs, memory, usage numbers, project notes) goes into a commit.
 
 ## What this is
 
@@ -81,7 +81,7 @@ It runs preflight (clean `main`, not behind origin, `gh` logged in), the gates (
 | `MYOS/*` except MEMORY and USER | every value in `settings.json` |
 
 - `Tools/UpgradePlan.ts` classifies every managed file against `~/.myos/.install-manifest.json` (sha256 per file as last installed) and backs up anything of the user's before replacing it. Its area table and `install.sh`'s must agree.
-- `settings.json` is written once; upgrades fold template additions in additively (`MergeSettings --upgrade`): new keys, env, hook registrations and permission rules are added, stale registrations dropped, nothing the user set changes, the file is untouched when nothing changed.
+- `settings.json` is written once; upgrades fold template additions in additively (`MergeSettings --upgrade`): new keys, env, hook registrations and permission rules are added, stale registrations dropped, nothing the user set changes, the file is untouched when nothing changed. Two exceptions, both explicit: the exact strings in `RETIRED_ALLOW_RULES` (blanket rules the template once shipped, such as `Bash(sed:*)`) are removed from `permissions.allow` and each removal is reported; and `"$defaults"` is put first in an `autoMode` list that lacks it. A merge or upgrade that would drop a shipped `deny` rule is refused unless `--allow-deny-removal` is passed.
 - Clean reinstall is `./install.sh --reset`, never `rm -rf ~/.myos` (that also deletes `.claude.json`, history and sessions). Complete removal, when wanted, is `rm -rf ~/.myos ~/.local/bin/myos`; pai and pmai are unaffected.
 
 ## Adding a hook

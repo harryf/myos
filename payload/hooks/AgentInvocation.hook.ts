@@ -30,6 +30,7 @@
 
 import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { createHash } from 'crypto';
 import { getClaudeDir, myosPath } from './lib/paths';
 import { getISOTimestamp } from './lib/time';
 
@@ -136,7 +137,10 @@ async function main() {
         subagent_model: dispatch.model,
         subagent_level: dispatch.level,
         description,
-        prompt_preview: prompt.slice(0, 200),
+        // Length and a hash, never the text: a brief can quote anything the
+        // session has seen, and this log is long lived.
+        prompt_chars: prompt.length,
+        prompt_sha256: createHash('sha256').update(prompt).digest('hex'),
       };
       appendFileSync(EVENTS_FILE, JSON.stringify(event) + '\n', 'utf-8');
       console.error(`[AgentInvocation] START: ${subagentType} (${dispatch.level} → ${dispatch.model}): ${description.slice(0, 48)}`);

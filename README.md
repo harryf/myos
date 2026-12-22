@@ -2,7 +2,7 @@
 
 A lean personal Claude Code harness: hooks, skills, the Algorithm and ISA, house style, token reports. No voice, no notifications, no dashboards, no servers. Runs as its own config dir at `~/.myos` with the `myos` command, alongside a stock `claude` and the older installs.
 
-Successor to two forks of Daniel Miessler's PAI (the personal install at `~/.claude-personal` and the work port pmai), taking the parts the logs show being used and the newest doctrine from LifeOS. Private repository.
+Successor to two forks of Daniel Miessler's PAI (the personal install at `~/.claude-personal` and the work port pmai), taking the parts the logs show being used and the newest doctrine from LifeOS. The repository is public on GitHub; nothing from `~/.myos` belongs in it.
 
 ## Install
 
@@ -25,7 +25,7 @@ Remote Control: `myos --rc [name]` starts with it on, `myos --no-rc` starts with
 | Launcher and installer | `bin/myos`, `install.sh` |
 | Hooks (26) and their kill switches | `payload/hooks/`, `payload/hooks/README.md` |
 | Skills (20), agents (3), commands | `payload/skills/`, `payload/agents/`, `payload/commands/` |
-| Algorithm v1.0.0, rules, ISA format | `payload/MYOS/ALGORITHM/`, `payload/MYOS/RULES/`, `payload/MYOS/DOCUMENTATION/IsaFormat.md` |
+| Algorithm v1.1.0, rules, ISA format | `payload/MYOS/ALGORITHM/`, `payload/MYOS/RULES/`, `payload/MYOS/DOCUMENTATION/IsaFormat.md` |
 | System prompt and CLAUDE.md (under 6 KB each) | `payload/MYOS/MYOS_SYSTEM_PROMPT.md`, `payload/CLAUDE.md` |
 | Tools: doctor, budgets, migration, gate review | `payload/MYOS/TOOLS/` |
 | Repo gates, release tooling, tests | `Tools/`, `test/`, `.github/workflows/` |

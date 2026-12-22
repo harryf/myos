@@ -8,9 +8,9 @@
  * properties the whole layer promises.
  */
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync } from "node:fs";
 
-import { bunExe, repoPath } from "../harness.ts";
+import { bunExe, repoPath, run, tempDir } from "../harness.ts";
 
 interface HookCommand {
   event: string;
@@ -44,10 +44,11 @@ const onDisk = new Set(readdirSync(repoPath("payload/hooks")).filter((f) => /\.h
 
 /** The exact shipped set: adding or dropping a hook is a decision made here. */
 const TARGET = [
-  "AgentInvocation", "CheckpointPerISC", "ContextReduction", "DriftReminder", "EventLogger", "FormatGate",
-  "HookHealer", "ISACloseGate", "ISAFoldGate", "ISAGate", "ISAStaleWriteGuard", "ISASync", "LastResponseCache",
-  "LoadContext", "LoopDetector", "ModelRungGuard", "PromptProcessing", "PublicPushGate", "Safety",
-  "SessionCleanup", "StopGates", "TaskGovernance", "TimeContext", "TokenLog", "TrialClock", "VerificationGate",
+  "AgentInvocation", "CheckpointPerISC", "ContextReduction", "DriftReminder", "EventLogger", "ExternalContent",
+  "FormatGate", "HookHealer", "ISABashSync", "ISACloseGate", "ISAFoldGate", "ISAGate", "ISAStaleWriteGuard",
+  "ISASync", "LastResponseCache", "LoadContext", "LoopDetector", "ModelRungGuard", "PromptProcessing",
+  "PublicPushGate", "SessionCleanup", "StopGates", "SubagentRules", "TaskGovernance", "TimeContext", "TokenLog",
+  "TrialClock", "VerificationGate",
 ];
 
 /** Gates StopGates imports and runs; each stays runnable alone via its shim. */
@@ -134,6 +135,20 @@ describe("ordering and placement", () => {
     }
   });
 
+  test("an ISA write is heard from both sides: ISASync on the file tools, ISABashSync on Bash", () => {
+    const post = registeredCommands().filter((c) => c.event === "PostToolUse");
+    expect(post.find((c) => hookPathOf(c.command) === "ISASync.hook.ts")?.matcher).toBe("Write|Edit|MultiEdit");
+    expect(post.find((c) => hookPathOf(c.command) === "ISABashSync.hook.ts")?.matcher).toBe("Bash");
+    expect(post.find((c) => hookPathOf(c.command) === "ExternalContent.hook.ts")?.matcher).toBe("WebFetch|WebSearch");
+  });
+
+  test("every subagent start runs SubagentRules, whatever the agent type", () => {
+    const start = registeredCommands().filter((c) => c.event === "SubagentStart");
+    expect(start.map((c) => hookPathOf(c.command))).toEqual(["SubagentRules.hook.ts"]);
+    expect(start[0]!.matcher).toBeUndefined();
+    expect(start[0]!.async ?? false).toBe(false);
+  });
+
   test("PublicPushGate guards Bash, ISAStaleWriteGuard guards Write|Edit before the tool runs", () => {
     const pre = registeredCommands().filter((c) => c.event === "PreToolUse");
     expect(pre.find((c) => hookPathOf(c.command) === "PublicPushGate.hook.ts")?.matcher).toBe("Bash");
@@ -169,8 +184,28 @@ describe("anti properties", () => {
     for (const { f, src } of sources) expect(src.includes("\u2014"), f).toBe(false);
   });
 
-  test("Safety makes no network or model call", () => {
-    for (const f of ["Safety.hook.ts", "lib/safety-classifier.ts"]) {
+  test("no hook answers a permission request (ISC-166)", () => {
+    // The approver overrode the ask list: a push went through unasked. Native
+    // rules and auto mode decide; no hook may register for, or emit, a decision.
+    expect(Object.keys(settings.hooks)).not.toContain("PermissionRequest");
+    for (const { f, src } of sources) {
+      expect(src, f).not.toMatch(/PermissionRequest/);
+      expect(src, f).not.toMatch(/behavior["']?\s*:\s*["']allow/);
+    }
+  });
+
+  test("no hook but the rtk rewriter answers allow before a tool runs", () => {
+    // ContextReduction pairs its rewritten command with an allow (the documented
+    // way to rewrite input). It is the one known exception, named here so a
+    // second one cannot arrive unseen. Whether that allow lets a rewritten
+    // `git push` past the ask rule is an open question outside ISC-166.
+    const KNOWN = new Set(["ContextReduction.hook.sh"]);
+    const answering = sources.filter(({ src }) => /permissionDecision["']?\s*:\s*["']allow/.test(src)).map(({ f }) => f);
+    expect(answering.filter((f) => !KNOWN.has(f))).toEqual([]);
+  });
+
+  test("ExternalContent and SubagentRules make no network or model call", () => {
+    for (const f of ["ExternalContent.hook.ts", "SubagentRules.hook.ts"]) {
       const src = readFileSync(repoPath("payload/hooks", f), "utf8");
       expect(src, f).not.toMatch(/from ["'](node:)?(child_process|https?|net)["']|\bfetch\(|Bun\.spawn|Inference/);
     }
@@ -184,5 +219,75 @@ describe("anti properties", () => {
       });
       expect(r.exitCode, `${f}: ${new TextDecoder().decode(r.stderr)}`).toBe(0);
     }
+  });
+});
+
+describe("upgrade of an install that still has the approver (ISC-166)", () => {
+  /** A settings.json as the previous release wrote it, plus one hook of the user's own. */
+  function previousInstall() {
+    const dir = tempDir("contract-upgrade");
+    const home = dir.path;
+    cpSync(repoPath("payload/hooks"), dir.join("hooks"), { recursive: true });
+    const rendered = readFileSync(repoPath("payload/settings.template.json"), "utf8").replaceAll("__MYOS_HOME__", home);
+    dir.write("template.json", rendered);
+
+    const old = JSON.parse(rendered);
+    const approver = { type: "command", command: `bun '${home}/hooks/Safety.hook.ts'`, timeout: 5 };
+    delete old.hooks.SubagentStart;
+    old.hooks.PostToolUse = old.hooks.PostToolUse.filter((g: any) => !JSON.stringify(g).includes("ISABashSync"));
+    for (const g of old.hooks.PostToolUse) {
+      if (g.matcher === "WebFetch|WebSearch") g.hooks = [approver];
+    }
+    old.hooks.PermissionRequest = [
+      { matcher: "Bash|Write|Edit|MultiEdit", hooks: [approver] },
+      { matcher: "Bash", hooks: [{ type: "command", command: "bun /somewhere/else/my-own-check.ts", timeout: 5 }] },
+    ];
+    dir.write("settings.json", JSON.stringify(old, null, 2));
+    return dir;
+  }
+
+  const upgrade = (dir: { path: string; join(...p: string[]): string }, ...flags: string[]) =>
+    run([bunExe(), repoPath("payload/MYOS/TOOLS/MergeSettings.ts"), "--upgrade", "--template", dir.join("template.json"), "--existing", dir.join("settings.json"), ...flags], { cwd: dir.path });
+
+  test("the stale registration goes on both events, the user's own hook stays, the new hooks arrive", async () => {
+    using dir = previousInstall();
+    const result = await upgrade(dir, "--apply");
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain("hooks.PermissionRequest: dropped hooks/Safety.hook.ts");
+    expect(result.stdout).toContain("hooks.PostToolUse: dropped hooks/Safety.hook.ts");
+
+    const after = JSON.parse(readFileSync(dir.join("settings.json"), "utf8"));
+    expect(JSON.stringify(after.hooks)).not.toContain("Safety.hook.ts");
+    // What is left on the event is the user's alone.
+    expect(after.hooks.PermissionRequest).toEqual([
+      { matcher: "Bash", hooks: [{ type: "command", command: "bun /somewhere/else/my-own-check.ts", timeout: 5 }] },
+    ]);
+    const commandsOn = (event: string) => (after.hooks[event] ?? []).flatMap((g: any) => g.hooks.map((h: any) => `${g.matcher ?? "*"} ${h.command}`));
+    expect(commandsOn("PostToolUse")).toContain(`WebFetch|WebSearch bun '${dir.path}/hooks/ExternalContent.hook.ts'`);
+    expect(commandsOn("PostToolUse")).toContain(`Bash bun '${dir.path}/hooks/ISABashSync.hook.ts'`);
+    expect(commandsOn("SubagentStart")).toEqual([`* bun '${dir.path}/hooks/SubagentRules.hook.ts'`]);
+  });
+
+  test("with no hook of the user's on it, the event disappears; a second run changes nothing", async () => {
+    using dir = previousInstall();
+    const settings = JSON.parse(readFileSync(dir.join("settings.json"), "utf8"));
+    settings.hooks.PermissionRequest.pop();
+    dir.write("settings.json", JSON.stringify(settings, null, 2));
+
+    expect((await upgrade(dir, "--apply")).exitCode).toBe(0);
+    const once = readFileSync(dir.join("settings.json"), "utf8");
+    expect(JSON.parse(once).hooks.PermissionRequest ?? []).toEqual([]);
+    const again = await upgrade(dir, "--apply");
+    expect(again.stdout).toContain("untouched");
+    expect(readFileSync(dir.join("settings.json"), "utf8")).toBe(once);
+  });
+
+  test("every hook the upgraded file registers under the install exists on disk", async () => {
+    using dir = previousInstall();
+    await upgrade(dir, "--apply");
+    const after = readFileSync(dir.join("settings.json"), "utf8");
+    const paths = [...after.matchAll(new RegExp(`${dir.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/hooks/([\\w.-]+)`, "g"))].map((m) => m[1]!);
+    expect(paths.length).toBeGreaterThan(10);
+    for (const p of paths) expect(onDisk.has(p), p).toBe(true);
   });
 });

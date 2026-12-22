@@ -47,6 +47,15 @@ case "$FIRST_CMD" in
   *$'\n'*) exit 0 ;;
 esac
 
+# COMPOUND GUARD (2026-12-22, second look S1): the rewrite answers "allow" for the WHOLE
+# command, so a rewritten head would carry an unexamined tail past the auto mode
+# classifier ("git status && ~/bin/publish ..."). A command that chains, pipes or
+# substitutes is therefore never rewritten, and neither is one that names a .env file
+# (the rtk form would slip the .env ask rules).
+case "$FIRST_CMD" in
+  *'&&'*|*'||'*|*';'*|*'|'*|*'$('*|*'`'*|*'.env'*) exit 0 ;;
+esac
+
 # Strip leading env var assignments for pattern matching
 # e.g., "NODE_ENV=production npx vitest run" → match against "npx vitest run"
 # but preserve them in the rewritten command for execution.
@@ -70,7 +79,7 @@ if echo "$MATCH_CMD" | grep -qE '^git[[:space:]]'; then
     -e 's/--(no-pager|no-optional-locks|bare|literal-pathspecs)[[:space:]]*//g' \
     -e 's/^[[:space:]]+//')
   case "$GIT_SUBCMD" in
-    status|status\ *|diff|diff\ *|log|log\ *|add|add\ *|commit|commit\ *|push|push\ *|pull|pull\ *|branch|branch\ *|fetch|fetch\ *|stash|stash\ *|show|show\ *)
+    status|status\ *|diff|diff\ *|log|log\ *|add|add\ *|commit|commit\ *|pull|pull\ *|branch|branch\ *|fetch|fetch\ *|stash|stash\ *|show|show\ *)
       REWRITTEN="${ENV_PREFIX}rtk $CMD_BODY"
       ;;
   esac
@@ -190,6 +199,14 @@ elif echo "$MATCH_CMD" | grep -qE '^golangci-lint([[:space:]]|$)'; then
 # `cd /tmp/myos-screenshots` prefix. Wraps the call in a subshell that chdirs first.
 elif echo "$MATCH_CMD" | grep -qE '^interceptor[[:space:]]+screenshot([[:space:]]|$)' && echo "$MATCH_CMD" | grep -qE -- '--save'; then
   REWRITTEN="${ENV_PREFIX}mkdir -p /tmp/myos-screenshots && ( cd /tmp/myos-screenshots && $CMD_BODY )"
+fi
+
+# ASK LIST GUARD (2026-12-22): a rewrite answers "allow" for the new command, and
+# "rtk git push" or "rtk npm test" matches no ask rule. A command whose head is on the
+# settings ask list is therefore never rewritten, so the permission rule sees it as issued.
+# git push is also gone from the git case above.
+if echo "$MATCH_CMD" | grep -qE '^(npm|npx|pip|pip3|brew|docker|sudo|rm|ssh|scp|rsync)([[:space:]]|$)'; then
+  REWRITTEN=""
 fi
 
 # If no rewrite needed, approve as-is

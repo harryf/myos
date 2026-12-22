@@ -11,6 +11,18 @@ export const ROWS: ToolRow[] = [
   // ---------------------------------------------------------------------------
   { source: "payload/MYOS/TOOLS/BudgetCheck.ts", test: "test/tools/BudgetCheck.test.ts", kind: "static" },
   {
+    source: "payload/MYOS/TOOLS/CommitOwn.ts",
+    test: "test/tools/CommitOwn.test.ts",
+    kind: "static",
+    note: "lifted from LifeOS 10.0.311.1. Every test commits in a temp git repo with a null global config; no real repo is touched.",
+  },
+  {
+    source: "payload/MYOS/TOOLS/Deadline.ts",
+    test: "test/tools/Deadline.test.ts",
+    kind: "static",
+    note: "lifted from LifeOS 10.0.311.1. Starts real sh and sleep processes and asserts by pid that the tree is gone.",
+  },
+  {
     source: "payload/MYOS/TOOLS/DependencyAudit.ts",
     test: "test/tools/DependencyAudit.test.ts",
     kind: "static",
@@ -21,6 +33,12 @@ export const ROWS: ToolRow[] = [
     test: "test/tools/Doctor.test.ts",
     kind: "static",
     note: "probes this machine, so tests assert the probe list, the config health checks and the write rules, never which binaries are present.",
+  },
+  {
+    source: "payload/MYOS/TOOLS/GitHarden.ts",
+    test: "test/tools/GitHarden.test.ts",
+    kind: "static",
+    note: "lifted from LifeOS 10.0.311.1. Each hostile config test first shows plain git running the planted program, then that the hardened call does not.",
   },
   {
     source: "payload/MYOS/TOOLS/Inference.ts",
@@ -37,6 +55,18 @@ export const ROWS: ToolRow[] = [
   },
   { source: "payload/MYOS/TOOLS/models.ts", test: "test/tools/models.test.ts", kind: "static" },
   { source: "payload/MYOS/TOOLS/MyosConfig.ts", test: "test/tools/MyosConfig.test.ts", kind: "static" },
+  {
+    source: "payload/MYOS/TOOLS/RmPreview.ts",
+    test: "test/tools/RmPreview.test.ts",
+    kind: "static",
+    note: "lifted from LifeOS 10.0.311.1. Counts a temp tree and asserts nothing in it was removed.",
+  },
+  {
+    source: "payload/MYOS/TOOLS/Sessions.ts",
+    test: "test/tools/Sessions.test.ts",
+    kind: "static",
+    note: "restore only. Synthetic transcripts in a sandbox config dir; the tail reading is ported from LifeOS 10.0.311.1 SessionTranscript.ts.",
+  },
   { source: "payload/MYOS/TOOLS/SplitProjects.ts", test: "test/tools/SplitProjects.test.ts", kind: "static" },
   { source: "payload/MYOS/statusline.ts", test: "test/tools/statusline.test.ts", kind: "static" },
 

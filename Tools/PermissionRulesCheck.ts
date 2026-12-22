@@ -3,8 +3,9 @@
  * PermissionRulesCheck: release gate for payload/settings.template.json permission rules.
  *
  * Born from a real miss (2026-07-29): myos 0.1.0 through 0.2.1 shipped NO permissions block at
- * all, so every tool call the Safety.hook.ts approver deferred on fell through to a prompt. When
- * the block was finally lifted from LifeOS, two silent-failure modes showed up immediately:
+ * all, so every tool call fell through to a prompt (the approver hook of that time, since deleted,
+ * passed on most of them). When the block was finally lifted from LifeOS, two silent-failure modes
+ * showed up immediately:
  *
  *   1. MergeSettings.prunePermissionRules DROPS any rule whose tool is not in KNOWN_TOOL_NAMES.
  *      A `MultiEdit(...)`, `Artifact(...)` or `Workflow(...)` rule disappears at install time with

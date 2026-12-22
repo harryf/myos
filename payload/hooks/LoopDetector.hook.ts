@@ -8,6 +8,7 @@ import { join } from 'path';
 import { createHash } from 'crypto';
 import { myosPath } from './lib/paths';
 import { getISOTimestamp } from './lib/time';
+import { isSubagentCall } from './lib/subagent';
 
 interface PostToolUseInput { session_id?: string; tool_name?: string; tool_input?: unknown; tool_response?: unknown; error?: unknown; }
 interface WindowEntry { sig: string; tool: string; failed: boolean; ts: string; }
@@ -187,7 +188,9 @@ if (import.meta.main) {
   (async () => {
     if (process.argv.includes('--selftest')) runSelftest();
     const input = parseInput(await readStdin());
-    if (input) {
+    // A subagent has its own run: its repeats are not the main session's loop,
+    // and its calls must not fill the main session's window.
+    if (input && !isSubagentCall(input)) {
       const message = run(input);
       if (message) emitAdditionalContext(message);
     }

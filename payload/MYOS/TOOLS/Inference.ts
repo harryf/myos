@@ -19,6 +19,7 @@
  *   bun Inference.ts --level high <system_prompt> <user_prompt>
  *   bun Inference.ts --level max <system_prompt> <user_prompt>
  *   bun Inference.ts --json --level low <system_prompt> <user_prompt>
+ *   bun Inference.ts --image shot.png [--image more.jpg] <system_prompt> <user_prompt>
  *   bun Inference.ts --mode advisor [--level high] [--timeout ms] <task> <state> <question>
  *
  * OPTIONS:
@@ -28,6 +29,7 @@
  *                                  2026-06-10: unknown names hard-error.
  *   --json                         Expect and parse JSON response
  *   --timeout <ms>                 Custom timeout (default varies by level)
+ *   --image <path>                 Attach an image (PNG, JPEG, GIF, WebP); repeatable
  *   --mode <inference|advisor>     advisor = a second look at a commitment boundary:
  *                                  three positional args (task, state, question),
  *                                  level high unless --level says otherwise,
@@ -42,11 +44,13 @@
  *
  * BILLING: Uses Claude CLI with subscription (not API key)
  * CACHE: Uses --exclude-dynamic-system-prompt-sections for cross-invocation prompt cache hits
+ * CHILD: no tools (`--tools ""`), no user MCP servers (`--strict-mcp-config`), no settings,
+ *        and `@path` file mentions switched off: the prompt often carries text myos did not write.
  *
  */
 
-import { spawn } from "child_process";
-import { appendFileSync, existsSync, mkdirSync } from "fs";
+import { spawn, spawnSync } from "child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { join, resolve } from "path";
 import { homedir } from "os";
 
@@ -83,9 +87,9 @@ export interface InferenceOptions {
   level?: InferenceLevel;
   expectJson?: boolean;
   timeout?: number;
-  /** Optional image file paths. When provided, Read tool is enabled and paths
-   * are prepended to the user prompt as @-references so Claude reads them as
-   * image attachments. Routes through subscription like all other inference. */
+  /** Optional image file paths (PNG, JPEG, GIF or WebP). Each goes to the model
+   * inline, as a base64 image block on stdin; the child never gets a tool, so
+   * no path is ever handed to it to read. Anything else is refused. */
   imagePaths?: string[];
   /** Optional cap (ms) for the max→high fallback attempt. Bounds the fallback
    * for a max-level caller under a hook ceiling (the fable attempt + opus
@@ -151,7 +155,7 @@ const LEVEL_CONFIG: Record<InferenceLevel, { model: string; defaultTimeout: numb
  * / 11 out vs the fable answer 179 in / 13 out). So we FILTER haiku first (unless
  * haiku was requested), then take the highest-OUTPUT model among the rest as the
  * author. Presence alone is not enough: a mid-run fallback (a small fable
- * safety-classifier pass, then opus authoring the answer) leaves BOTH in the
+ * pass first, then opus authoring the answer) leaves BOTH in the
  * envelope, and family-presence would call that "fable ran"; output picks the
  * real author. Returns {} when modelUsage is absent (older CLI / error
  * envelopes): never guesses. */
@@ -164,14 +168,31 @@ const LEVEL_CONFIG: Record<InferenceLevel, { model: string; defaultTimeout: numb
  * like a JSON object (last one wins: the result envelope is emitted at the
  * end), then the outermost brace span as a last resort. Returns undefined only
  * when no candidate parses. */
+function isResultEvent(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'result';
+}
+
+/** A CLI with verbose on prints one JSON array of events: its result element is the envelope. */
+function resultOf(parsed: unknown): unknown {
+  if (!Array.isArray(parsed)) return parsed;
+  return parsed.findLast(isResultEvent) ?? parsed.findLast((e) => typeof e === 'object' && e !== null) ?? parsed;
+}
+
 export function extractEnvelope(raw: string): unknown {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  try { return JSON.parse(trimmed); } catch { /* fall through */ }
-  const lines = trimmed.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{'));
+  try { return resultOf(JSON.parse(trimmed)); } catch { /* fall through */ }
+  // stream-json output (image calls) is one event per line; the envelope is the
+  // `type:"result"` event. Without one, the last line that parses stands in.
+  const lines = trimmed.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{') || l.startsWith('['));
+  let fallback: unknown;
   for (const line of lines.reverse()) {
-    try { return JSON.parse(line); } catch { /* try the next candidate */ }
+    let parsed: unknown;
+    try { parsed = resultOf(JSON.parse(line)); } catch { continue; }
+    if (isResultEvent(parsed)) return parsed;
+    if (fallback === undefined) fallback = parsed;
   }
+  if (fallback !== undefined) return fallback;
   const first = trimmed.indexOf('{');
   const last = trimmed.lastIndexOf('}');
   if (first !== -1 && last > first) {
@@ -226,6 +247,92 @@ export function configDirFor(env: Record<string, string | undefined>, here: stri
 }
 
 /**
+ * The environment of the headless `claude` child. One rule for every spawn; returns a copy.
+ * The file mention switch and the USER fill follow LifeOS 10 LIFEOS/TOOLS/lib/ClaudeChildEnv.ts (MIT).
+ */
+export function claudeChildEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  // Unset CLAUDECODE so nested `claude` invocations don't trigger the
+  // nested-session guard (hooks run inside Claude Code's environment).
+  const env = { ...base };
+  delete env.CLAUDECODE;
+
+  // BILLING: Always use subscription. Anthropic's credential precedence chain
+  // (https://code.claude.com/docs/en/authentication#authentication-precedence)
+  // puts BOTH ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN above CLAUDE_CODE_OAUTH_TOKEN,
+  // so either one in env will silently override OAuth. Bun auto-loads a .env from the working dir
+  // into child processes, and some MCP/plugin setups export ANTHROPIC_AUTH_TOKEN , 
+  // either path leaks subscription work onto API-key billing. Scrub both.
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  // Also scrub ANTHROPIC_BASE_URL: a local proxy (e.g. a LiteLLM gateway) would
+  // still be targeted after the child loses its credentials above, so every
+  // nested call fails auth (401) and retries until timeout. Force real Anthropic API.
+  delete env.ANTHROPIC_BASE_URL;
+  // Outside a myos session nothing names the config dir: use this install's own login.
+  const configDir = configDirFor(env);
+  if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
+  // The prompt carries text myos did not write (transcripts, pages, feeds), and the CLI
+  // expands an `@path` in it into that file's contents. Off for every child, no opt out.
+  env.CLAUDE_CODE_DISABLE_FILE_MENTIONS = "1";
+  // The CLI finds the subscription login in the Keychain by USER; a launchd job may get
+  // only PATH and HOME. os.userInfo() says "unknown" under bun, so ask `id -un`.
+  if (!env.USER) {
+    const name = spawnSync("id", ["-un"], { encoding: "utf8" }).stdout?.trim();
+    if (name) env.USER = name;
+  }
+  return env;
+}
+
+/** Image formats the Messages API takes inline. */
+export type InlineImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export interface InlineImage { media_type: InlineImageMediaType; data: string }
+/** Raw byte cap for one inline image: its base64 form must stay under the API's 5 MB limit. */
+export const INLINE_IMAGE_MAX_BYTES = 3_750_000;
+
+/** The image format from its magic bytes, or null. From LifeOS 10 LIFEOS/TOOLS/Inference.ts (MIT). */
+export function sniffImageMediaType(bytes: Uint8Array): InlineImageMediaType | null {
+  const at = (i: number, ...sig: number[]) => sig.every((b, k) => bytes[i + k] === b);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+
+/** Read one image for inline use. Throws, naming the file, when the API would not take it as it is:
+ * the format is judged by content, so a text file renamed .png is refused too. No conversion is tried. */
+export function inlineImage(path: string): InlineImage {
+  const bytes = readFileSync(path);
+  const media_type = sniffImageMediaType(bytes);
+  if (!media_type) throw new Error(`[Inference] ${path} is not a PNG, JPEG, GIF or WebP image`);
+  if (bytes.length > INLINE_IMAGE_MAX_BYTES) throw new Error(`[Inference] ${path} is ${bytes.length} bytes, over the ${INLINE_IMAGE_MAX_BYTES} byte cap for an inline image`);
+  return { media_type, data: bytes.toString('base64') };
+}
+
+/**
+ * The prompt half of one claude spawn: CLI arguments and the stdin payload. Pure. The child never has
+ * a tool. Images ride inline through stream-json input, which needs stream-json output, which in print
+ * mode needs --verbose; extractEnvelope then takes the `type:"result"` line.
+ * After LifeOS 10 LIFEOS/TOOLS/Inference.ts claudePromptInput (MIT).
+ */
+export function claudePromptInput(userPrompt: string, images: InlineImage[]): { args: string[]; stdin: string } {
+  // #1158: `claude --print` parses a leading-slash prompt ("/interview") as a
+  // CLI slash command → "Unknown command: /X" → downstream JSON-parse failure.
+  // Prefix such prompts so they always reach the model as plain text. Guards
+  // every caller (router classifier included), not just one call site.
+  const text = /^\s*\//.test(userPrompt) ? `User message: ${userPrompt}` : userPrompt;
+  if (images.length === 0) return { args: ['--tools', '', '--output-format', 'json'], stdin: text };
+  const content = [
+    ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } })),
+    { type: 'text', text },
+  ];
+  return {
+    args: ['--tools', '', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
+    stdin: JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n',
+  };
+}
+
+/**
  * Run inference with configurable level
  */
 async function inferenceAttempt(options: InferenceOptions, modelOverride?: string): Promise<InferenceResult> {
@@ -235,43 +342,29 @@ async function inferenceAttempt(options: InferenceOptions, modelOverride?: strin
   const timeout = options.timeout || config.defaultTimeout;
   const model = modelOverride ?? config.model;
 
+  let promptInput: { args: string[]; stdin: string };
+  try {
+    promptInput = claudePromptInput(options.userPrompt, (options.imagePaths ?? []).map(inlineImage));
+  } catch (err) {
+    // Refused before any child starts: an unreadable or unsupported image is the caller's to fix.
+    return { success: false, output: '', error: err instanceof Error ? err.message : String(err), latencyMs: Date.now() - startTime, level };
+  }
+
   return new Promise((resolve) => {
-    // Unset CLAUDECODE so nested `claude` invocations don't trigger the
-    // nested-session guard (hooks run inside Claude Code's environment).
-    const env = { ...process.env };
-    delete env.CLAUDECODE;
+    const env = claudeChildEnv();
 
-    // BILLING: Always use subscription. Anthropic's credential precedence chain
-    // (https://code.claude.com/docs/en/authentication#authentication-precedence)
-    // puts BOTH ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN above CLAUDE_CODE_OAUTH_TOKEN,
-    // so either one in env will silently override OAuth. Bun auto-loads a .env from the working dir
-    // into child processes, and some MCP/plugin setups export ANTHROPIC_AUTH_TOKEN , 
-    // either path leaks subscription work onto API-key billing. Scrub both.
-    delete env.ANTHROPIC_API_KEY;
-    delete env.ANTHROPIC_AUTH_TOKEN;
-    // Also scrub ANTHROPIC_BASE_URL: a local proxy (e.g. a LiteLLM gateway) would
-    // still be targeted after the child loses its credentials above, so every
-    // nested call fails auth (401) and retries until timeout. Force real Anthropic API.
-    delete env.ANTHROPIC_BASE_URL;
-    // Outside a myos session nothing names the config dir: use this install's own login.
-    const configDir = configDirFor(env);
-    if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
-
-    const hasImages = options.imagePaths && options.imagePaths.length > 0;
     const args = [
       '--print',
       '--model', model,
       '--effort', config.effort,  // Opus 4.8 respects effort strictly; tune intelligence vs. token spend per level
-      ...(hasImages ? ['--allowedTools', 'Read'] : ['--tools', '']),
-      '--output-format', 'json',
+      ...promptInput.args,
       '--exclude-dynamic-system-prompt-sections',  // v3.23 C2: cache-friendly prompt prefix (claude-code v2.1.98+)
       '--setting-sources', '',
+      // No --mcp-config is passed, so strict mode starts no MCP server at all: the user's servers
+      // were starting inside every child and logging to stdout ahead of the envelope.
+      '--strict-mcp-config',
       '--system-prompt', options.systemPrompt,
     ];
-
-    const userPromptWithImages = hasImages
-      ? `${options.imagePaths!.map((p) => `@${p}`).join('\n')}\n\n${options.userPrompt}`
-      : options.userPrompt;
 
     let stdout = '';
     let stderr = '';
@@ -281,16 +374,11 @@ async function inferenceAttempt(options: InferenceOptions, modelOverride?: strin
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    // #1158: `claude --print` parses a leading-slash prompt ("/interview") as a
-    // CLI slash command → "Unknown command: /X" → downstream JSON-parse failure.
-    // Prefix such prompts so they always reach the model as plain text. Guards
-    // every caller (router classifier included), not just one call site.
-    const stdinPayload = /^\s*\//.test(userPromptWithImages)
-      ? `User message: ${userPromptWithImages}`
-      : userPromptWithImages;
-
+    // A child that dies before reading its prompt (bad flag, auth refusal) closes the pipe, and an
+    // unhandled EPIPE on this stream would crash the caller. The 'close' handler reports the call.
+    proc.stdin.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') stderr += `stdin: ${e.message}\n`; });
     // Write prompt via stdin to avoid ARG_MAX limits on large inputs
-    proc.stdin.write(stdinPayload);
+    proc.stdin.write(promptInput.stdin);
     proc.stdin.end();
 
     proc.stdout.on('data', (data) => {
@@ -574,6 +662,7 @@ async function main() {
   let timeout: number | undefined;
   let level: InferenceLevel | undefined;
   let mode: 'inference' | 'advisor' = 'inference';
+  const imagePaths: string[] = [];
   const positionalArgs: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -595,6 +684,9 @@ async function main() {
         process.exit(1);
       }
       mode = requested;
+      i++;
+    } else if (args[i] === '--image' && args[i + 1]) {
+      imagePaths.push(args[i + 1]);
       i++;
     } else if (args[i] === '--timeout' && args[i + 1]) {
       timeout = parseInt(args[i + 1], 10);
@@ -625,7 +717,7 @@ async function main() {
   }
 
   if (positionalArgs.length < 2) {
-    console.error('Usage: bun Inference.ts [--level low|medium|high|max] [--json] [--timeout <ms>] <system_prompt> <user_prompt>');
+    console.error('Usage: bun Inference.ts [--level low|medium|high|max] [--json] [--timeout <ms>] [--image <path>]... <system_prompt> <user_prompt>');
     console.error('       bun Inference.ts --mode advisor [--level ...] [--timeout <ms>] <task> <state> <question>');
     process.exit(1);
   }
@@ -638,6 +730,7 @@ async function main() {
     level: level ?? 'medium',
     expectJson,
     timeout,
+    imagePaths,
   });
 
   // Executed-model verification surfaced to the caller (stderr only: stdout stays
