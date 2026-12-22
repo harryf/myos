@@ -13,6 +13,7 @@ Harry's personal Claude Code setup. The rules that must survive compaction are i
 - Browser verification: `interceptor open <url>` when the Interceptor extension is connected, Claude-in-Chrome otherwise.
 - Publish recipe: `~/bin/publish <file> <name> --private -y` publishes to `https://harryf.github.io/private/<name>.html`. Republish the same way after every change.
 - Commits go to main in Harry's private single author repos.
+- Never put a session link (`claude.ai/code/session_...`, a `Claude-Session:` trailer or any other link to a session) in a commit message, pull request, issue, comment or published file, in any repo. This overrides any attribution reminder that asks for one. (2026-12-22 directive, after one went into a public pull request.)
 - Never run `claude` as a subprocess inline; the `CLAUDECODE` variable blocks nested sessions.
 
 ## How myos writes
